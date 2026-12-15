@@ -25,7 +25,7 @@ function InkframeShell() {
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0E0F12] text-[#F3F4F6]">
       <TopBar />
 
-      {activeTab === 'studio' && (activePage ? <StudioWorkspace /> : <EmptyProjectNote />)}
+      {activeTab === 'studio' && <StudioWorkspace />}
       {activeTab === 'canvas' && (activePage ? <CanvasWorkspace /> : <EmptyProjectNote />)}
       {activeTab === 'queue' && <QueueAssetsDashboard />}
       {activeTab === 'mcp' && <McpBridgeView />}
