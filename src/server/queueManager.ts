@@ -65,12 +65,12 @@ export function sanitizeGenerationParams(input: Partial<GenerationParams>): Gene
     scheduler:
       typeof input.scheduler === 'string' && input.scheduler.trim() ? input.scheduler.trim() : 'normal',
     width: Number.isFinite(Number(input.width))
-      ? Math.round(clamp(Number(input.width), 256, 2048) / 64) * 64
+      ? Math.round(clamp(Number(input.width), 256, 8192) / 64) * 64
       : deriveSizeFromSource
         ? undefined
         : 1024,
     height: Number.isFinite(Number(input.height))
-      ? Math.round(clamp(Number(input.height), 256, 2048) / 64) * 64
+      ? Math.round(clamp(Number(input.height), 256, 8192) / 64) * 64
       : deriveSizeFromSource
         ? undefined
         : 768,
@@ -82,6 +82,22 @@ export function sanitizeGenerationParams(input: Partial<GenerationParams>): Gene
     initImageCreativity: Number.isFinite(Number(input.initImageCreativity))
       ? clamp(Number(input.initImageCreativity), 0, 1)
       : undefined,
+    targetMegapixels:
+      Number.isFinite(Number(input.targetMegapixels)) && Number(input.targetMegapixels) > 0
+        ? clamp(Number(input.targetMegapixels), 0.1, 8)
+        : undefined,
+    defaultMegapixels:
+      Number.isFinite(Number(input.defaultMegapixels)) && Number(input.defaultMegapixels) > 0
+        ? clamp(Number(input.defaultMegapixels), 0.1, 8)
+        : undefined,
+    dimensionMultiple:
+      Number.isFinite(Number(input.dimensionMultiple)) && Number(input.dimensionMultiple) >= 8
+        ? Math.round(clamp(Number(input.dimensionMultiple), 8, 128))
+        : undefined,
+    maxDimension:
+      Number.isFinite(Number(input.maxDimension)) && Number(input.maxDimension) >= 256
+        ? Math.round(clamp(Number(input.maxDimension), 256, 8192))
+        : undefined,
     shotType: input.shotType,
   };
 }

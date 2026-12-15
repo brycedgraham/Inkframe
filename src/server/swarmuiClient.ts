@@ -145,6 +145,37 @@ function roundToMultiple(value: number, multiple: number): number {
   return Math.max(multiple, Math.round(value / multiple) * multiple);
 }
 
+/**
+ * Fit an output size to a megapixel budget while preserving the source aspect
+ * ratio. Sides snap to `multipleOf` and the longest side is capped at
+ * `maxSide`. With no positive target the source area is preserved (pure
+ * rounding), matching the legacy inherit-exact-size behavior.
+ */
+export function scaleToMegapixels(
+  origWidth: number,
+  origHeight: number,
+  targetMp?: number,
+  multipleOf = 32,
+  maxSide = 4096,
+): { width: number; height: number } {
+  const srcW = Math.max(1, Math.round(origWidth));
+  const srcH = Math.max(1, Math.round(origHeight));
+  const aspect = srcW / srcH;
+  const mp = Number.isFinite(Number(targetMp)) && Number(targetMp) > 0 ? Number(targetMp) : 0;
+  const area = mp > 0 ? mp * 1_000_000 : srcW * srcH;
+  let height = Math.sqrt(area / aspect);
+  let width = height * aspect;
+  const overflow = Math.max(width, height) / maxSide;
+  if (overflow > 1) {
+    width /= overflow;
+    height /= overflow;
+  }
+  width = roundToMultiple(width, multipleOf);
+  height = roundToMultiple(height, multipleOf);
+  const cap = Math.max(multipleOf, Math.floor(maxSide / multipleOf) * multipleOf);
+  return { width: Math.min(width, cap), height: Math.min(height, cap) };
+}
+
 function assetDataUrl(absPath: string, mime: string): string {
   return `data:${mime};base64,${fs.readFileSync(absPath).toString('base64')}`;
 }
@@ -420,6 +451,10 @@ export class SwarmUIClient {
 
     let width = params.width;
     let height = params.height;
+    // Precedence: explicit width+height > targetMegapixels > preset defaultMegapixels.
+    const sizeTargetMp = params.targetMegapixels ?? params.defaultMegapixels;
+    const sizeMultiple = params.dimensionMultiple ?? 32;
+    const sizeMaxSide = params.maxDimension ?? 4096;
 
     const referenceAssetIds = params.referenceAssetIds ?? [];
     if (referenceAssetIds.length > 0) {
@@ -435,11 +470,13 @@ export class SwarmUIClient {
       }
       payload.promptimages = promptimages;
 
-      // Editing models follow the primary reference's composition: inherit its size when unset.
+      // Editing models follow the primary reference's composition: inherit its
+      // aspect ratio, scaled to the megapixel budget when unset.
       if (width == null || height == null) {
         const meta = await sharp((primaryFile ?? getAssetFile(referenceAssetIds[0])!).absPath).metadata();
-        width ??= roundToMultiple(meta.width ?? 1024, 32);
-        height ??= roundToMultiple(meta.height ?? 768, 32);
+        const scaled = scaleToMegapixels(meta.width ?? 1024, meta.height ?? 768, sizeTargetMp, sizeMultiple, sizeMaxSide);
+        width ??= scaled.width;
+        height ??= scaled.height;
       }
 
       if (await this.hasT2IParam('smartimagepromptresizing')) {
@@ -458,8 +495,9 @@ export class SwarmUIClient {
         params.initImageCreativity ?? (/<segment/i.test(params.prompt) ? 0 : 0.6);
       if (width == null || height == null) {
         const meta = await sharp(file.absPath).metadata();
-        width ??= roundToMultiple(meta.width ?? 1024, 32);
-        height ??= roundToMultiple(meta.height ?? 768, 32);
+        const scaled = scaleToMegapixels(meta.width ?? 1024, meta.height ?? 768, sizeTargetMp, sizeMultiple, sizeMaxSide);
+        width ??= scaled.width;
+        height ??= scaled.height;
       }
     }
 

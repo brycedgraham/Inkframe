@@ -16,7 +16,7 @@ import type {
 } from '../shared/types.ts';
 import { queueManager } from './queueManager.ts';
 import { getAssetFile } from './studioStore.ts';
-import { swarmuiClient } from './swarmuiClient.ts';
+import { scaleToMegapixels, swarmuiClient } from './swarmuiClient.ts';
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
@@ -93,11 +93,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         scheduler: { type: 'string', description: 'Scheduler name (e.g. normal, karras, simple, beta).' },
         width: {
           type: 'number',
-          description: 'Image width in pixels (multiple of 64). With init_asset_id, omit to inherit the source asset dimensions.',
+          description:
+            'Image width in pixels (multiple of 64). Omit with init_asset_id to scale the source to the megapixel budget; omit without one to use the workflow default size.',
         },
         height: {
           type: 'number',
-          description: 'Image height in pixels (multiple of 64). With init_asset_id, omit to inherit the source asset dimensions.',
+          description:
+            'Image height in pixels (multiple of 64). Omit with init_asset_id to scale the source to the megapixel budget; omit without one to use the workflow default size.',
+        },
+        target_megapixels: {
+          type: 'number',
+          description:
+            'Output resolution budget in megapixels, preserving aspect ratio (sides snap to multiples of 32). With init_asset_id it scales the source image; without one it scales the workflow default size. Preset budgets: Anima/Krea2 1.0, Qwen edit 2.0, MiniMax H3 4.0.',
         },
         seed: { type: 'number', description: 'Fixed integer seed for consistency, or -1 for random.' },
         shot_type: { type: 'string', description: 'Optional camera framing note (e.g. Wide Establishing, Close-Up).' },
@@ -157,8 +164,19 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         steps: { type: 'number', description: 'Sampling steps (base preset 20, turbo 8, MiniMax H3 6).' },
         sampler: { type: 'string', description: 'Sampler name (presets use euler).' },
         scheduler: { type: 'string', description: 'Scheduler name (presets use simple).' },
-        width: { type: 'number', description: 'Output width; omit to inherit the primary reference image size.' },
-        height: { type: 'number', description: 'Output height; omit to inherit the primary reference image size.' },
+        width: {
+          type: 'number',
+          description: 'Output width; omit to inherit the primary reference aspect ratio scaled to the megapixel budget.',
+        },
+        height: {
+          type: 'number',
+          description: 'Output height; omit to inherit the primary reference aspect ratio scaled to the megapixel budget.',
+        },
+        target_megapixels: {
+          type: 'number',
+          description:
+            'Megapixel budget for the omitted-dimensions path (preset default: Qwen edit 2.0, MiniMax H3 4.0; pass up to 4.0 for finals). Sides snap to multiples of 32 under the checkpoint cap.',
+        },
         seed: { type: 'number', description: 'Fixed integer seed for consistency, or -1 for random.' },
         negative_prompt: { type: 'string', description: 'Rarely needed at CFG 1.0 on editing models.' },
         target_page_id: { type: 'string', description: 'Optional page ID to automatically attach the edited artwork to.' },
@@ -362,8 +380,9 @@ export async function executeMcpTool(
       case 'swarm_generate_image': {
         const targetPageId = typeof args.target_page_id === 'string' ? args.target_page_id : undefined;
         const targetPanelId = typeof args.target_panel_id === 'string' ? args.target_panel_id : undefined;
-        // With an init image, omitted dimensions inherit the source asset (inside swarmuiClient).
+        // With an init image, omitted dimensions follow the source asset's aspect ratio at the megapixel budget (inside swarmuiClient).
         const hasInitAsset = typeof args.init_asset_id === 'string' && args.init_asset_id.trim().length > 0;
+        const targetMp = Number.isFinite(Number(args.target_megapixels)) ? Number(args.target_megapixels) : undefined;
 
         const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
         const activeWf =
@@ -371,6 +390,17 @@ export async function executeMcpTool(
         const activeSf =
           activeWf?.subflows.find((s) => s.id === ctx.activeSubflowId) ?? activeWf?.subflows[0];
         const wfDefaults = activeWf ? resolveWorkflowConfig(activeWf, activeSf) : null;
+        // Megapixel budget without an init image: scale the workflow default size, preserving its aspect.
+        const plainSize =
+          targetMp !== undefined && !hasInitAsset
+            ? scaleToMegapixels(
+                wfDefaults?.width ?? 1152,
+                wfDefaults?.height ?? 768,
+                targetMp,
+                wfDefaults?.dimensionMultiple ?? 32,
+                wfDefaults?.maxDimension ?? 4096,
+              )
+            : null;
 
         const explicitLoras = Array.isArray(args.loras)
           ? (args.loras as Array<{ name: string; strength: number }>)
@@ -416,18 +446,22 @@ export async function executeMcpTool(
                 ? Number(args.width)
                 : hasInitAsset
                   ? undefined
-                  : (wfDefaults?.width ?? 1152),
+                  : (plainSize?.width ?? (wfDefaults?.width ?? 1152)),
             height:
               args.height !== undefined
                 ? Number(args.height)
                 : hasInitAsset
                   ? undefined
-                  : (wfDefaults?.height ?? 768),
+                  : (plainSize?.height ?? (wfDefaults?.height ?? 768)),
             seed: args.seed !== undefined ? Number(args.seed) : -1,
             shotType: typeof args.shot_type === 'string' ? args.shot_type : undefined,
             initAssetId: typeof args.init_asset_id === 'string' ? args.init_asset_id : undefined,
             initImageCreativity:
               args.init_image_creativity !== undefined ? Number(args.init_image_creativity) : undefined,
+            targetMegapixels: targetMp,
+            defaultMegapixels: wfDefaults?.defaultMegapixels,
+            dimensionMultiple: wfDefaults?.dimensionMultiple,
+            maxDimension: wfDefaults?.maxDimension,
           },
           {
             triggeredBy: ctx.source === 'director' ? 'director' : 'mcp',
@@ -543,9 +577,15 @@ export async function executeMcpTool(
             sampler: typeof args.sampler === 'string' && args.sampler.trim() ? args.sampler : resolved.sampler,
             scheduler:
               typeof args.scheduler === 'string' && args.scheduler.trim() ? args.scheduler : resolved.scheduler,
-            // Omitted dimensions inherit the primary reference image inside swarmuiClient (rounded to 32).
+            // Omitted dimensions follow the primary reference's aspect ratio at the megapixel budget (inside swarmuiClient).
             width: args.width !== undefined ? Number(args.width) : undefined,
             height: args.height !== undefined ? Number(args.height) : undefined,
+            targetMegapixels: Number.isFinite(Number(args.target_megapixels))
+              ? Number(args.target_megapixels)
+              : undefined,
+            defaultMegapixels: resolved.defaultMegapixels,
+            dimensionMultiple: resolved.dimensionMultiple,
+            maxDimension: resolved.maxDimension,
             seed: args.seed !== undefined ? Number(args.seed) : -1,
           },
           {

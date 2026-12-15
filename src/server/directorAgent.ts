@@ -49,7 +49,7 @@ Automatically detects a target after the base generation and runs an inpaint/ref
 - **Rules:**
   - Leaving the segment prompt blank reuses the global prompt (usually worse than writing a tailored prompt).
   - You can embed \`<lora:name:weight>\` inside a segment block to apply a LoRA only to that pass.
-  - To fix an existing asset on a non-editing model, call \`swarm_generate_image\` with \`init_asset_id\` set to that asset and \`init_image_creativity: 0\`, and include \`<segment:...>\` in the prompt — only the segment region repaints, the rest of the image is preserved.
+  - To fix an existing asset on a non-editing model, call \`swarm_generate_image\` with \`init_asset_id\` set to that asset and \`init_image_creativity: 0\`, and include \`<segment:...>\` in the prompt — only the segment region repaints, the rest of the image is preserved. Omit \`width\`/\`height\`: the source's aspect ratio is scaled to the active workflow's megapixel budget (Anima/Krea2 1.0 MP; override with \`target_megapixels\`).
 
 ### 2. \`<region>\` — Spatial Composition (No Inpaint)
 Applies an alternate prompt to a rectangular area during the base generation.
@@ -77,7 +77,7 @@ Combines \`<region>\` with an automatic inpaint pass on that box—useful for sm
 Editing checkpoints (Qwen-Image Edit presets, MiniMax H3) follow natural-language instructions instead of tag prompts:
 - Write the edit prompt as sentences: what to change AND what to keep ("change the coat to crimson; keep her pose, the brass lantern, and the alley background"). No booru tag soup.
 - Order \`reference_asset_ids\` deliberately: index 0 is the primary image — its composition and aspect ratio drive the output. For multi-reference edits (e.g. place character A from ref 0 into the scene from ref 1), say how each reference contributes. Max 4 references.
-- Omit \`width\`/\`height\` to inherit the primary reference's dimensions; pass them only when you intentionally reframe.
+- Omit \`width\`/\`height\`: the output follows the primary reference's aspect ratio scaled to the preset's megapixel budget (Qwen edit 2.0 MP, MiniMax H3 4.0 MP). Pass \`target_megapixels\` (up to 4.0 for finals) to change resolution; pass \`width\`/\`height\` only when you intentionally reframe.
 - Do NOT use \`<region>\`, \`<object>\`, or \`<segment>\` tags on editing models — they follow instructions directly. For a local repaint on an existing asset with a non-editing model, use \`swarm_generate_image\` with \`init_asset_id\` + \`init_image_creativity: 0\` + a \`<segment:...>\` prompt instead.
 - Editing presets run at CFG 1.0; leave \`negative_prompt\` empty unless the user asks for it.
 

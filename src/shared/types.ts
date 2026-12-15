@@ -28,6 +28,14 @@ export interface GenerationParams {
   /** Existing asset used as the img2img init image. */
   initAssetId?: string;
   initImageCreativity?: number;
+  /** Megapixel budget for deriving output size from a reference/init asset. */
+  targetMegapixels?: number;
+  /** Preset fallback megapixel budget, plumbed from the workflow base config. */
+  defaultMegapixels?: number;
+  /** Derived dimensions snap to this multiple (default 32). */
+  dimensionMultiple?: number;
+  /** Longest side allowed after megapixel scaling. */
+  maxDimension?: number;
   shotType?: string;
 }
 
@@ -173,6 +181,12 @@ export interface WorkflowBaseConfig {
   scheduler: string;
   width: number;
   height: number;
+  /** Megapixel budget applied when output size is derived from a source asset. */
+  defaultMegapixels?: number;
+  /** Derived dimensions snap to this multiple (default 32). */
+  dimensionMultiple?: number;
+  /** Longest side allowed after megapixel scaling (e.g. 4096 Qwen, 6272 MiniMax H3). */
+  maxDimension?: number;
 }
 
 export interface WorkflowSubflow {

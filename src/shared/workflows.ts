@@ -23,6 +23,8 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       scheduler: 'simple',
       width: 1152,
       height: 768,
+      defaultMegapixels: 1.0,
+      dimensionMultiple: 32,
     },
     subflows: [
       {
@@ -71,6 +73,8 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       scheduler: 'simple',
       width: 1152,
       height: 896,
+      defaultMegapixels: 1.0,
+      dimensionMultiple: 32,
     },
     subflows: [
       {
@@ -110,6 +114,9 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       scheduler: 'simple',
       width: 1024,
       height: 1024,
+      defaultMegapixels: 2.0,
+      dimensionMultiple: 32,
+      maxDimension: 4096,
     },
     subflows: [
       {
@@ -137,6 +144,9 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       scheduler: 'simple',
       width: 1024,
       height: 1024,
+      defaultMegapixels: 2.0,
+      dimensionMultiple: 32,
+      maxDimension: 4096,
     },
     subflows: [
       {
@@ -163,6 +173,9 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       scheduler: 'simple',
       width: 1024,
       height: 1024,
+      defaultMegapixels: 4.0,
+      dimensionMultiple: 32,
+      maxDimension: 6272,
     },
     subflows: [
       {
@@ -243,6 +256,9 @@ export function resolveWorkflowConfig(
     scheduler: ov.scheduler ?? base.scheduler,
     width: ov.width ?? base.width,
     height: ov.height ?? base.height,
+    defaultMegapixels: ov.defaultMegapixels ?? base.defaultMegapixels,
+    dimensionMultiple: ov.dimensionMultiple ?? base.dimensionMultiple,
+    maxDimension: ov.maxDimension ?? base.maxDimension,
     loras: subflow ? subflow.loras.map((l) => ({ ...l })) : [],
     promptPrefix: subflow?.promptPrefix,
     workflowId: workflow.id,
@@ -276,6 +292,10 @@ export function buildParamsFromWorkflow(
     width: partialOverrides?.width ?? resolved.width,
     height: partialOverrides?.height ?? resolved.height,
     seed: partialOverrides?.seed ?? -1,
+    targetMegapixels: partialOverrides?.targetMegapixels,
+    defaultMegapixels: resolved.defaultMegapixels,
+    dimensionMultiple: resolved.dimensionMultiple,
+    maxDimension: resolved.maxDimension,
     provider: partialOverrides?.provider,
     shotType: partialOverrides?.shotType,
   };

@@ -146,11 +146,14 @@ async function main(): Promise<void> {
   saveAssets([editAsset]);
   check('edited asset tagged "edit"', editAsset.tags.includes('edit'), JSON.stringify(editAsset.tags));
   const editDims = await dimsOf(editAsset.id);
-  check(
-    'edited dimensions inherit the seed (aspect preserved)',
-    Boolean(editDims && seedDims && Math.abs(aspectOf(editDims) - aspectOf(seedDims)) / aspectOf(seedDims) < 0.05),
-    formatDims(editDims),
-  );
+  if (editDims && seedDims) {
+    const aspectDelta = Math.abs(aspectOf(editDims) - aspectOf(seedDims)) / aspectOf(seedDims);
+    check(
+      'edited output follows the seed aspect at the preset megapixel budget (sides divisible by 32)',
+      aspectDelta < 0.05 && editDims.width % 32 === 0 && editDims.height % 32 === 0,
+      `${formatDims(editDims)} (${((editDims.width * editDims.height) / 1_000_000).toFixed(2)} MP) vs seed ${formatDims(seedDims)}, aspect Δ ${(aspectDelta * 100).toFixed(1)}%`,
+    );
+  }
 
   if (withMultiRef) {
     const multiCtx = newCtx();
@@ -168,7 +171,7 @@ async function main(): Promise<void> {
     if (multiAsset?.dataUrl) saveAssets([multiAsset]);
   }
 
-  // 3. <segment> fix on the edited asset: creativity defaults to 0, size inherited.
+  // 3. <segment> fix on the edited asset: creativity defaults to 0; output follows the source aspect at the active workflow's megapixel budget.
   const fixCtx = newCtx();
   const fixOutcome = await executeMcpTool(
     'swarm_generate_image',
@@ -188,11 +191,14 @@ async function main(): Promise<void> {
   if (fixAsset?.dataUrl) {
     saveAssets([fixAsset]);
     const fixDims = await dimsOf(fixAsset.id);
-    check(
-      'segment-fix output matches the source dimensions',
-      Boolean(fixDims && editDims && fixDims.width === editDims.width && fixDims.height === editDims.height),
-      formatDims(fixDims),
-    );
+    if (fixDims && editDims) {
+      const aspectDelta = Math.abs(aspectOf(fixDims) - aspectOf(editDims)) / aspectOf(editDims);
+      check(
+        'segment-fix output follows the source aspect at the workflow megapixel budget (sides divisible by 32)',
+        aspectDelta < 0.05 && fixDims.width % 32 === 0 && fixDims.height % 32 === 0,
+        `${formatDims(fixDims)} (${((fixDims.width * fixDims.height) / 1_000_000).toFixed(2)} MP), aspect Δ ${(aspectDelta * 100).toFixed(1)}%`,
+      );
+    }
   }
 
   // 4. Explicit creativity is forwarded untouched.
@@ -204,6 +210,7 @@ async function main(): Promise<void> {
       prompt: 'soften the overall lighting, keep subject and composition',
       init_asset_id: editAsset.id,
       init_image_creativity: 0.6,
+      target_megapixels: 1.0,
     },
     { ...tweakCtx, preferredImageProvider: 'swarmui' },
   );
@@ -217,7 +224,18 @@ async function main(): Promise<void> {
     );
   }
   const tweakAsset = tweakCtx.createdAssets[0];
-  if (tweakAsset?.dataUrl) saveAssets([tweakAsset]);
+  if (tweakAsset?.dataUrl) {
+    saveAssets([tweakAsset]);
+    const tweakDims = await dimsOf(tweakAsset.id);
+    if (tweakDims) {
+      const areaMp = (tweakDims.width * tweakDims.height) / 1_000_000;
+      check(
+        'target_megapixels=1.0 override lands near 1 MP with sides divisible by 32',
+        Math.abs(areaMp - 1.0) < 0.15 && tweakDims.width % 32 === 0 && tweakDims.height % 32 === 0,
+        `${formatDims(tweakDims)} = ${areaMp.toFixed(2)} MP`,
+      );
+    }
+  }
 
   console.log(
     `\n${failures ? `${failures} FAILURE(S)` : 'ALL CHECKS PASSED'} — assets saved to the studio library for visual review.`,

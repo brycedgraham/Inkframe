@@ -22,7 +22,7 @@ delete process.env.SWARMUI_API_KEY;
 delete process.env.SWARMUI_EDIT_MODEL;
 
 const store = await import('./studioStore.ts');
-const { swarmuiClient } = await import('./swarmuiClient.ts');
+const { swarmuiClient, scaleToMegapixels } = await import('./swarmuiClient.ts');
 const { queueManager, sanitizeGenerationParams } = await import('./queueManager.ts');
 const { executeMcpTool } = await import('./mcpServer.ts');
 
@@ -125,6 +125,35 @@ test.beforeEach(() => {
   liveSdModels = [];
 });
 
+// ---- megapixel scaler -----------------------------------------------------------
+
+await test('scaleToMegapixels hits 1/2/4 MP budgets for 16:9 and 1:1 sources with sides divisible by 32', () => {
+  const cases: Array<{ src: [number, number]; mp: number; expected: [number, number] }> = [
+    { src: [1920, 1080], mp: 1.0, expected: [1344, 736] },
+    { src: [1920, 1080], mp: 2.0, expected: [1888, 1056] },
+    { src: [1920, 1080], mp: 4.0, expected: [2656, 1504] },
+    { src: [1024, 1024], mp: 1.0, expected: [992, 992] },
+    { src: [1024, 1024], mp: 2.0, expected: [1408, 1408] },
+    { src: [1024, 1024], mp: 4.0, expected: [2016, 2016] },
+  ];
+  for (const { src: [w, h], mp, expected } of cases) {
+    const scaled = scaleToMegapixels(w, h, mp);
+    assert.deepEqual(scaled, { width: expected[0], height: expected[1] }, `${w}x${h} @ ${mp} MP`);
+    assert.equal(scaled.width % 32, 0);
+    assert.equal(scaled.height % 32, 0);
+    const areaMp = (scaled.width * scaled.height) / 1_000_000;
+    assert.ok(Math.abs(areaMp - mp) / mp < 0.03, `${w}x${h} @ ${mp} MP → ${scaled.width}x${scaled.height} = ${areaMp.toFixed(3)} MP`);
+    const aspectDelta = Math.abs(scaled.width / scaled.height - w / h) / (w / h);
+    assert.ok(aspectDelta < 0.03, `${w}x${h} @ ${mp} MP aspect drift ${(aspectDelta * 100).toFixed(2)}%`);
+  }
+
+  // Longest-side cap: an 8:1 source at 4 MP lands exactly on the 4096 cap.
+  assert.deepEqual(scaleToMegapixels(8000, 1000, 4.0, 32, 4096), { width: 4096, height: 512 });
+
+  // No positive target preserves the source area (legacy inherit-exact-size rounding).
+  assert.deepEqual(scaleToMegapixels(1000, 750), { width: 992, height: 736 });
+});
+
 // ---- swarmuiClient payload shaping --------------------------------------------
 
 await test('edit payload: ordered promptimages data URIs, size derived from reference #1, negative omitted at CFG 1.0', async () => {
@@ -162,6 +191,31 @@ await test('edit payload: ordered promptimages data URIs, size derived from refe
   calls = [];
   await swarmuiClient.generateText2Image(baseParams({ cfgScale: 4.0 }));
   assert.equal(lastGenCall().body.negativeprompt, '');
+
+  // Megapixel budget overrides raw rounding on a 1000×750 (4:3) reference.
+  calls = [];
+  await swarmuiClient.generateText2Image(
+    baseParams({ mode: 'edit', referenceAssetIds: ['asset-ref-a'], targetMegapixels: 1.0 }),
+  );
+  let sizedBody = lastGenCall().body;
+  assert.equal(sizedBody.width, 1152, 'explicit 1.0 MP target on the 4:3 source');
+  assert.equal(sizedBody.height, 864);
+
+  calls = [];
+  await swarmuiClient.generateText2Image(
+    baseParams({ mode: 'edit', referenceAssetIds: ['asset-ref-a'], defaultMegapixels: 2.0 }),
+  );
+  sizedBody = lastGenCall().body;
+  assert.equal(sizedBody.width, 1632, 'preset default megapixels apply when no explicit target');
+  assert.equal(sizedBody.height, 1216);
+
+  calls = [];
+  await swarmuiClient.generateText2Image(
+    baseParams({ mode: 'edit', referenceAssetIds: ['asset-ref-a'], targetMegapixels: 0.5, width: 1344, height: 768 }),
+  );
+  sizedBody = lastGenCall().body;
+  assert.equal(sizedBody.width, 1344, 'explicit width+height outrank the megapixel target');
+  assert.equal(sizedBody.height, 768);
 });
 
 await test('initimage payload: creativity defaults to 0 with <segment>, 0.6 without, explicit wins; size inherited from init asset', async () => {
@@ -185,6 +239,13 @@ await test('initimage payload: creativity defaults to 0 with <segment>, 0.6 with
   );
   body = lastGenCall().body;
   assert.equal(body.initimagecreativity, 0.35, 'explicit creativity respected');
+
+  await swarmuiClient.generateText2Image(
+    baseParams({ prompt: '<segment:face> tidy features', initAssetId: 'asset-init-src', targetMegapixels: 1.0 }),
+  );
+  body = lastGenCall().body;
+  assert.equal(body.width, 1152, 'init pass scales the source to the megapixel budget');
+  assert.equal(body.height, 864);
 });
 
 // ---- queue validation -----------------------------------------------------------
@@ -222,6 +283,13 @@ await test('queue rejects unknown reference ids, >4 references, and unknown init
   const gen = sanitizeGenerationParams(baseParams({}));
   assert.equal(gen.width, 1024, 'plain generation keeps the legacy default size');
   assert.equal(gen.height, 768);
+
+  const mp = sanitizeGenerationParams(
+    baseParams({ mode: 'edit', referenceAssetIds: ['asset-ref-a'], targetMegapixels: 2.5, defaultMegapixels: 2, maxDimension: 4096 }),
+  );
+  assert.equal(mp.targetMegapixels, 2.5, 'megapixel budget preserved in persisted params');
+  assert.equal(mp.defaultMegapixels, 2);
+  assert.equal(mp.maxDimension, 4096);
 });
 
 // ---- MCP tool end-to-end (mocked GPU) --------------------------------------------
@@ -257,8 +325,8 @@ await test('swarm_edit_image: editing-preset defaults, live catalog model match,
   assert.equal(body.sampler, 'euler');
   assert.equal(body.scheduler, 'simple');
   assert.ok(!('negativeprompt' in body));
-  assert.equal(body.width, 992);
-  assert.equal(body.height, 736);
+  assert.equal(body.width, 1632, 'primary reference aspect scaled to the preset 2.0 MP budget');
+  assert.equal(body.height, 1216);
 
   const job = ctx.createdJobs[0];
   assert.equal(job.params.mode, 'edit');
@@ -317,8 +385,8 @@ await test('swarm_generate_image with init_asset_id + <segment> sends initimage 
   const body = lastGenCall().body;
   assert.equal(body.initimage, uri);
   assert.equal(body.initimagecreativity, 0);
-  assert.equal(body.width, 992, 'fix pass inherits the source asset dimensions');
-  assert.equal(body.height, 736);
+  assert.equal(body.width, 1152, 'fix pass scales the source to the Anima workflow budget (1.0 MP)');
+  assert.equal(body.height, 864);
 
   const asset = ctx.createdAssets[0];
   assert.ok(asset);
