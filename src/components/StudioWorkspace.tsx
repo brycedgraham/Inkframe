@@ -4,12 +4,15 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  GitBranch,
   Layers,
   Loader2,
+  Plus,
   RotateCcw,
   Send,
   SlidersHorizontal,
   Wrench,
+  X,
 } from 'lucide-react';
 import { DEFAULT_SYSTEM_PROMPT_CLIENT } from '../data/starterProject.ts';
 import type { ImageProviderId, LlmProviderId } from '../shared/types.ts';
@@ -18,10 +21,10 @@ import { PageArtboard } from './PageArtboard.tsx';
 import { StudioImage } from './StudioImage.tsx';
 
 const STARTER_DIRECTIONS = [
-  'List available SwarmUI LoRAs and checkpoints, then recommend the best stack for a moody noir alley pursuit.',
-  'Create Page 3 as a 2×2 comic grid showing the courier escaping across rain-slicked rooftops, generate all 4 panels, and letter the dialogue.',
-  'Create a new facing storybook spread continuing the observatory chapter with warm gouache lighting and a lyrical prose passage.',
-  'Iterate on Panel 2 on Page 1 with a tighter dramatic close-up and stronger golden lantern rim light.',
+  'Use the active Anima workflow to storyboard Page 3 as a 2×2 comic grid of a rooftop lantern chase, generate the panels, and letter the dialogue.',
+  'Switch to the Krea2 Editorial Gouache Storybook workflow and create a new facing storybook spread continuing the observatory chapter.',
+  'Add the golden_lantern_rim LoRA at 0.75 strength to the current subflow on the fly, then iterate on Panel 2 with dramatic twilight rim lighting.',
+  'List all configured workflows and SwarmUI LoRAs, then recommend the best subflow for a moody noir alley confrontation.',
 ];
 
 export function StudioWorkspace() {
@@ -41,6 +44,14 @@ export function StudioWorkspace() {
     preferredImageProvider,
     setPreferredImageProvider,
     providerStatus,
+    catalog,
+    workflows,
+    activeWorkflow,
+    activeSubflow,
+    resolvedWorkflow,
+    selectWorkflow,
+    addLoraToSubflow,
+    removeLoraFromSubflow,
     updateProjectMeta,
     setActiveTab,
     iteratePanelInDirector,
@@ -48,6 +59,9 @@ export function StudioWorkspace() {
   } = useStudio();
 
   const [systemPromptOpen, setSystemPromptOpen] = useState(false);
+  const [quickLoraOpen, setQuickLoraOpen] = useState(false);
+  const [quickLoraName, setQuickLoraName] = useState('');
+  const [quickLoraStrength, setQuickLoraStrength] = useState(0.75);
   const [expandedToolsMsgId, setExpandedToolsMsgId] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -140,6 +154,171 @@ export function StudioWorkspace() {
               System Prompt
             </button>
           </div>
+        </div>
+
+        {/* Active Hierarchical Workflow & Subflow Strip */}
+        <div className="shrink-0 px-6 py-2.5 border-b border-[#262A33] bg-[#121419] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <GitBranch className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />
+              <select
+                aria-label="Base diffusion workflow"
+                value={activeWorkflow.id}
+                onChange={(e) => selectWorkflow(e.target.value)}
+                className="bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs font-medium text-[#F3F4F6] outline-none"
+              >
+                {workflows.map((wf) => (
+                  <option key={wf.id} value={wf.id}>
+                    Base: {wf.name}
+                  </option>
+                ))}
+              </select>
+
+              <span aria-hidden="true" className="text-xs text-[#646B78]">
+                /
+              </span>
+
+              <select
+                aria-label="LoRA subflow"
+                value={activeSubflow?.id ?? '__base__'}
+                onChange={(e) =>
+                  selectWorkflow(
+                    activeWorkflow.id,
+                    e.target.value === '__base__' ? null : e.target.value,
+                  )
+                }
+                className="bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+              >
+                <option value="__base__">Base Model Only (No LoRAs)</option>
+                {activeWorkflow.subflows.map((sf) => (
+                  <option key={sf.id} value={sf.id}>
+                    Subflow: {sf.name} ({sf.loras.length} LoRA{sf.loras.length === 1 ? '' : 's'})
+                  </option>
+                ))}
+              </select>
+
+              {activeSubflow && (
+                <button
+                  type="button"
+                  onClick={() => setQuickLoraOpen((v) => !v)}
+                  className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#E5A93B] hover:bg-[#E5A93B]/10 border border-[#262A33] rounded transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  Add LoRA
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('queue')}
+              className="text-[11px] font-medium text-[#949BA8] hover:text-[#F3F4F6] transition-colors whitespace-nowrap shrink-0"
+            >
+              Manage Workflows
+            </button>
+          </div>
+
+          {/* Unboxed resolved workflow telemetry */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-[#949BA8]">
+            <span className="text-[#D1D5DB]">{resolvedWorkflow.model.split('/').pop()}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {resolvedWorkflow.sampler} / {resolvedWorkflow.scheduler}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>CFG {resolvedWorkflow.cfgScale}</span>
+            <span aria-hidden="true">·</span>
+            <span>{resolvedWorkflow.steps} steps</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {resolvedWorkflow.width}×{resolvedWorkflow.height}
+            </span>
+            {resolvedWorkflow.loras.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex flex-wrap items-center gap-2 text-[#E5A93B]">
+                  {resolvedWorkflow.loras.map((l) => (
+                    <span key={l.name} className="inline-flex items-center gap-1">
+                      <span>
+                        {l.name.split('/').pop()}:{l.strength.toFixed(2)}
+                      </span>
+                      {activeSubflow && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            removeLoraFromSubflow(activeWorkflow.id, activeSubflow.id, l.name)
+                          }
+                          aria-label={`Remove ${l.name} from subflow`}
+                          className="text-[#949BA8] hover:text-[#DC2626]"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* On-the-fly Subsequent LoRA Append Bar */}
+          {quickLoraOpen && activeSubflow && (
+            <div className="pt-2 border-t border-[#222630] flex flex-wrap items-center gap-2">
+              <select
+                value={quickLoraName}
+                onChange={(e) => {
+                  const chosen = e.target.value;
+                  setQuickLoraName(chosen);
+                  const ref = catalog.loras.find((l) => l.name === chosen);
+                  if (ref?.recommendedWeight !== undefined) {
+                    setQuickLoraStrength(ref.recommendedWeight);
+                  }
+                }}
+                className="flex-1 min-w-[180px] bg-[#0E0F12] border border-[#262A33] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+              >
+                <option value="">Choose LoRA from SwarmUI catalog…</option>
+                {catalog.loras.map((l) => (
+                  <option key={l.name} value={l.name}>
+                    {l.title} ({l.name})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={quickLoraName}
+                onChange={(e) => setQuickLoraName(e.target.value)}
+                placeholder="or type custom LoRA path"
+                className="w-44 bg-[#0E0F12] border border-[#262A33] rounded px-2.5 py-1 text-xs font-mono text-[#F3F4F6] placeholder-[#646B78] outline-none focus:border-[#E5A93B]"
+              />
+              <label className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#949BA8]">
+                <span>Wt</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={-2}
+                  max={2}
+                  value={quickLoraStrength}
+                  onChange={(e) => setQuickLoraStrength(Number(e.target.value))}
+                  className="w-16 bg-[#0E0F12] border border-[#262A33] rounded px-2 py-1 text-xs text-[#F3F4F6] outline-none"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={!quickLoraName.trim()}
+                onClick={() => {
+                  addLoraToSubflow(activeWorkflow.id, activeSubflow.id, {
+                    name: quickLoraName.trim(),
+                    strength: quickLoraStrength,
+                  });
+                  setQuickLoraName('');
+                  setQuickLoraOpen(false);
+                }}
+                className="px-3 py-1 text-xs font-semibold text-[#0E0F12] bg-[#E5A93B] hover:bg-[#F0B84E] disabled:opacity-40 rounded whitespace-nowrap"
+              >
+                Append to Subflow
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Collapsible System Prompt Editor */}

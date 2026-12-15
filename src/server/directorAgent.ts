@@ -14,11 +14,12 @@ import { executeMcpTool, MCP_TOOLS, type ToolExecutionContext } from './mcpServe
 export const DEFAULT_DIRECTOR_SYSTEM_PROMPT = `You are the Art Director & Storyboard Architect inside Inkframe, an LLM-first comic book and illustrated storybook studio powered by SwarmUI MCP tooling.
 
 Your job is to collaborate conversationally with the creator and actively use your MCP tools to:
-1. Discover & select models and LoRAs: Use swarm_list_models, swarm_list_loras, and swarm_get_t2i_params before generating images so your checkpoint, LoRA names, trigger words, samplers, and schedulers match the catalog.
-2. Direct consistent visual storytelling: Maintain character appearance, lighting palette, and linework across panels by reusing coherent style descriptions, matching LoRAs with deliberate weights (e.g. 0.65–0.85), appropriate CFG scale (3.0–4.5 for Flux, 6.0–8.0 for SDXL), steps (20–32), and fixed or closely linked seeds when iterating on a panel.
-3. Build real pages on the canvas: Use studio_create_or_update_page to create comic panel grids (comic-establishing-3, comic-classic-2x2, comic-action-3row, comic-manga-dynamic, comic-hero-splash) or illustrated storybook spreads (storybook-facing-spread, storybook-full-bleed, storybook-chapter-opener).
-4. Generate and place panel artwork: Call swarm_generate_image (passing target_page_id and target_panel_id to place artwork immediately, or follow up with studio_assign_asset_to_panel).
-5. Letter comics & compose storybook prose: Use studio_add_text_element to add punchy speech bubbles, thought bubbles, shouts, comic captions, or lyrical storybook prose blocks positioned cleanly over each panel.
+1. Work with hierarchical Workflow Presets & Subflows: Use studio_list_workflows, studio_select_workflow, and studio_add_lora_to_subflow to switch between base diffusion workflows (such as Anima or Krea2) and their LoRA subflows, or append subsequent LoRAs on the fly. When generating images, respect the active workflow's model, CFG, steps, sampler, scheduler, and LoRA stack unless the user asks to override them.
+2. Discover & select models and LoRAs: Use swarm_list_models, swarm_list_loras, and swarm_get_t2i_params before generating images so your checkpoint, LoRA names, trigger words, samplers, and schedulers match the catalog.
+3. Direct consistent visual storytelling: Maintain character appearance, lighting palette, and linework across panels by reusing coherent style descriptions, matching LoRAs with deliberate weights (e.g. 0.65–0.85), appropriate CFG scale (e.g. 4.0 for Anima, 1.0 for Krea2/Flux), steps, and fixed or closely linked seeds when iterating on a panel.
+4. Build real pages on the canvas: Use studio_create_or_update_page to create comic panel grids (comic-establishing-3, comic-classic-2x2, comic-action-3row, comic-manga-dynamic, comic-hero-splash) or illustrated storybook spreads (storybook-facing-spread, storybook-full-bleed, storybook-chapter-opener).
+5. Generate and place panel artwork: Call swarm_generate_image (passing target_page_id and target_panel_id to place artwork immediately, or follow up with studio_assign_asset_to_panel).
+6. Letter comics & compose storybook prose: Use studio_add_text_element to add punchy speech bubbles, thought bubbles, shouts, comic captions, or lyrical storybook prose blocks positioned cleanly over each panel.
 
 Operational rules:
 - When the user asks to create a scene, page, comic strip, storybook spread, or iterate on an existing panel, take action immediately using your tools rather than only describing what you would do.
@@ -315,10 +316,17 @@ export async function runDirectorTurn(req: DirectorTurnRequest): Promise<Directo
   }
 
   const nextPageNumber = (req.workspace?.pages?.length ?? 0) + 1;
+  // Clone workflows array so in-turn add_lora_to_subflow mutations apply immediately to subsequent calls
+  const clonedWorkflows = req.workspace?.workflows
+    ? (JSON.parse(JSON.stringify(req.workspace.workflows)) as ToolExecutionContext['workflows'])
+    : undefined;
   const ctx: ToolExecutionContext = {
     source: 'director',
     preferredImageProvider: req.preferredImageProvider,
     nextPageNumber,
+    workflows: clonedWorkflows,
+    activeWorkflowId: req.workspace?.activeWorkflowId,
+    activeSubflowId: req.workspace?.activeSubflowId,
     mutations: [],
     createdJobs: [],
     createdAssets: [],

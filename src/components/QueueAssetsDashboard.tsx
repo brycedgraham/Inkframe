@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  GitBranch,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
 import type { GeneratedAsset, ImageProviderId, LoraSpec } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
 import { StudioImage } from './StudioImage.tsx';
+import { WorkflowPresetManager } from './WorkflowPresetManager.tsx';
 
 type AssetFilter = 'all' | 'placed' | 'unplaced' | 'favorites';
 
@@ -23,6 +25,12 @@ export function QueueAssetsDashboard() {
     assets,
     jobs,
     catalog,
+    workflows,
+    activeWorkflow,
+    activeSubflow,
+    resolvedWorkflow,
+    selectWorkflow,
+    addLoraToSubflow,
     preferredImageProvider,
     enqueueManualGeneration,
     cancelJob,
@@ -43,22 +51,32 @@ export function QueueAssetsDashboard() {
   const [submitting, setSubmitting] = useState(false);
   const uploadRef = useRef<HTMLInputElement | null>(null);
 
-  // Manual generation form state
+  // Manual generation form state — hydrated from active hierarchical workflow + subflow
   const [prompt, setPrompt] = useState('');
-  const [negativePrompt, setNegativePrompt] = useState('blurry, watermark, low contrast, deformed hands');
-  const [model, setModel] = useState('Flux/flux1-dev-fp8');
-  const [selectedLoras, setSelectedLoras] = useState<LoraSpec[]>([
-    { name: 'styles/bande_dessinee_ink_v2', strength: 0.75 },
-  ]);
+  const [negativePrompt, setNegativePrompt] = useState(resolvedWorkflow.negativePrompt);
+  const [model, setModel] = useState(resolvedWorkflow.model);
+  const [selectedLoras, setSelectedLoras] = useState<LoraSpec[]>(resolvedWorkflow.loras);
   const [loraToAdd, setLoraToAdd] = useState('');
-  const [cfgScale, setCfgScale] = useState(3.5);
-  const [steps, setSteps] = useState(26);
-  const [sampler, setSampler] = useState('euler');
-  const [scheduler, setScheduler] = useState('simple');
-  const [width, setWidth] = useState(1152);
-  const [height, setHeight] = useState(896);
+  const [cfgScale, setCfgScale] = useState(resolvedWorkflow.cfgScale);
+  const [steps, setSteps] = useState(resolvedWorkflow.steps);
+  const [sampler, setSampler] = useState(resolvedWorkflow.sampler);
+  const [scheduler, setScheduler] = useState(resolvedWorkflow.scheduler);
+  const [width, setWidth] = useState(resolvedWorkflow.width);
+  const [height, setHeight] = useState(resolvedWorkflow.height);
   const [seed, setSeed] = useState(-1);
   const [provider, setProvider] = useState<ImageProviderId>(preferredImageProvider);
+
+  useEffect(() => {
+    setModel(resolvedWorkflow.model);
+    setNegativePrompt(resolvedWorkflow.negativePrompt);
+    setSelectedLoras(resolvedWorkflow.loras);
+    setCfgScale(resolvedWorkflow.cfgScale);
+    setSteps(resolvedWorkflow.steps);
+    setSampler(resolvedWorkflow.sampler);
+    setScheduler(resolvedWorkflow.scheduler);
+    setWidth(resolvedWorkflow.width);
+    setHeight(resolvedWorkflow.height);
+  }, [resolvedWorkflow]);
 
   // Compute placed asset IDs across all pages
   const placedAssetIds = useMemo(() => {
@@ -96,7 +114,11 @@ export function QueueAssetsDashboard() {
     const target = loraToAdd || catalog.loras[0]?.name;
     if (!target || selectedLoras.some((l) => l.name === target)) return;
     const ref = catalog.loras.find((l) => l.name === target);
-    setSelectedLoras((prev) => [...prev, { name: target, strength: ref?.recommendedWeight ?? 0.8 }]);
+    const nextLora: LoraSpec = { name: target, strength: ref?.recommendedWeight ?? 0.8 };
+    setSelectedLoras((prev) => [...prev, nextLora]);
+    if (activeSubflow) {
+      addLoraToSubflow(activeWorkflow.id, activeSubflow.id, nextLora);
+    }
     setLoraToAdd('');
   };
 
@@ -197,23 +219,56 @@ export function QueueAssetsDashboard() {
             onSubmit={handleSubmitManual}
             className="bg-[#16181D] border border-[#262A33] rounded-lg p-6 space-y-5"
           >
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
                   Direct Generation Parameters
                 </h2>
                 <p className="text-xs text-[#949BA8]">
-                  Queue a job directly with SwarmUI checkpoints, LoRA strengths, CFG, steps, sampler, and scheduler.
+                  Switch base workflow or subflow to load model, sampler, scheduler, CFG, steps, and LoRAs automatically.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setGeneratorOpen(false)}
-                aria-label="Close generator"
-                className="p-1.5 text-[#949BA8] hover:text-[#F3F4F6]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <GitBranch className="w-3.5 h-3.5 text-[#E5A93B]" />
+                <select
+                  aria-label="Manual generator base workflow"
+                  value={activeWorkflow.id}
+                  onChange={(e) => selectWorkflow(e.target.value)}
+                  className="bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+                >
+                  {workflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      Base: {wf.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Manual generator subflow"
+                  value={activeSubflow?.id ?? '__base__'}
+                  onChange={(e) =>
+                    selectWorkflow(
+                      activeWorkflow.id,
+                      e.target.value === '__base__' ? null : e.target.value,
+                    )
+                  }
+                  className="bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+                >
+                  <option value="__base__">Base Model Only</option>
+                  {activeWorkflow.subflows.map((sf) => (
+                    <option key={sf.id} value={sf.id}>
+                      Subflow: {sf.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setGeneratorOpen(false)}
+                  aria-label="Close generator"
+                  className="p-1.5 text-[#949BA8] hover:text-[#F3F4F6]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
@@ -320,6 +375,9 @@ export function QueueAssetsDashboard() {
                     onChange={(e) => setModel(e.target.value)}
                     className="w-full bg-[#0E0F12] border border-[#262A33] rounded-md px-2.5 py-2 text-xs text-[#F3F4F6] outline-none"
                   >
+                    {!catalog.models.some((m) => m.name === model) && (
+                      <option value={model}>{model}</option>
+                    )}
                     {catalog.models.map((m) => (
                       <option key={m.name} value={m.name}>
                         {m.title} ({m.architecture})
@@ -335,7 +393,10 @@ export function QueueAssetsDashboard() {
                     onChange={(e) => setSampler(e.target.value)}
                     className="w-full bg-[#0E0F12] border border-[#262A33] rounded-md px-2.5 py-2 text-xs font-mono text-[#F3F4F6] outline-none"
                   >
-                    {(catalog.params?.samplers ?? ['euler', 'euler_ancestral', 'dpmpp_2m_sde_gpu']).map(
+                    {!(catalog.params?.samplers ?? []).includes(sampler) && (
+                      <option value={sampler}>{sampler}</option>
+                    )}
+                    {(catalog.params?.samplers ?? ['er_sde', 'euler', 'euler_ancestral', 'dpmpp_2m_sde_gpu']).map(
                       (s) => (
                         <option key={s} value={s}>
                           {s}
@@ -352,7 +413,10 @@ export function QueueAssetsDashboard() {
                     onChange={(e) => setScheduler(e.target.value)}
                     className="w-full bg-[#0E0F12] border border-[#262A33] rounded-md px-2.5 py-2 text-xs font-mono text-[#F3F4F6] outline-none"
                   >
-                    {(catalog.params?.schedulers ?? ['normal', 'karras', 'simple', 'beta']).map(
+                    {!(catalog.params?.schedulers ?? []).includes(scheduler) && (
+                      <option value={scheduler}>{scheduler}</option>
+                    )}
+                    {(catalog.params?.schedulers ?? ['simple', 'normal', 'kl_optimal', 'beta', 'karras']).map(
                       (sc) => (
                         <option key={sc} value={sc}>
                           {sc}
@@ -398,11 +462,12 @@ export function QueueAssetsDashboard() {
                     }}
                     className="w-full bg-[#0E0F12] border border-[#262A33] rounded-md px-2.5 py-2 text-xs font-mono tabular-nums text-[#F3F4F6] outline-none"
                   >
+                    <option value="1152x768">1152 × 768 (3:2 Anima)</option>
+                    <option value="1152x896">1152 × 896 (4:3 Krea2)</option>
                     <option value="1024x1024">1024 × 1024 (1:1)</option>
                     <option value="1344x768">1344 × 768 (16:9)</option>
-                    <option value="1152x896">1152 × 896 (4:3)</option>
                     <option value="896x1152">896 × 1152 (3:4)</option>
-                    <option value="1216x832">1216 × 832 (3:2)</option>
+                    <option value="1216x832">1216 × 832 (Spread)</option>
                   </select>
                 </label>
 
@@ -450,6 +515,9 @@ export function QueueAssetsDashboard() {
             </div>
           </form>
         )}
+
+        {/* Section 0: Hierarchical Workflow & Subflow Presets */}
+        <WorkflowPresetManager />
 
         {/* Section 1: Generation Queue & Execution History */}
         <section className="space-y-3">

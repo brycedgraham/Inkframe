@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { STARTER_ASSETS, STARTER_MESSAGES, STARTER_PROJECT } from '../data/starterProject.ts';
 import { createPageFromTemplate, getTemplateById } from '../shared/templates.ts';
+import {
+  DEFAULT_WORKFLOW_PRESETS,
+  resolveWorkflowConfig,
+  type ResolvedWorkflowConfig,
+} from '../shared/workflows.ts';
 import type {
   DirectorMessage,
   GeneratedAsset,
@@ -8,6 +13,7 @@ import type {
   GenerationParams,
   ImageProviderId,
   LlmProviderId,
+  LoraSpec,
   McpInvocationLog,
   McpToolDefinition,
   PageData,
@@ -18,6 +24,9 @@ import type {
   SwarmModelItem,
   SwarmT2IParamsInfo,
   TextElement,
+  WorkflowBaseConfig,
+  WorkflowPreset,
+  WorkflowSubflow,
   WorkspaceMutation,
   WorkspaceSnapshot,
 } from '../shared/types.ts';
@@ -54,8 +63,32 @@ interface StudioContextValue {
   catalog: SwarmCatalogState;
   mcpTools: McpToolDefinition[];
   mcpLogs: McpInvocationLog[];
+  workflows: WorkflowPreset[];
+  activeWorkflowId: string;
+  activeSubflowId: string | null;
+  activeWorkflow: WorkflowPreset;
+  activeSubflow: WorkflowSubflow | null;
+  resolvedWorkflow: ResolvedWorkflowConfig;
   toastMessage: string | null;
   showToast: (msg: string) => void;
+
+  // Workflow Actions
+  selectWorkflow: (workflowId: string, subflowId?: string | null) => void;
+  addWorkflow: (workflow: Omit<WorkflowPreset, 'id'>) => string;
+  updateWorkflow: (
+    workflowId: string,
+    patch: Partial<Pick<WorkflowPreset, 'name' | 'architecture' | 'description'>> & {
+      baseConfig?: Partial<WorkflowBaseConfig>;
+    },
+  ) => void;
+  deleteWorkflow: (workflowId: string) => void;
+  addSubflow: (workflowId: string, subflow: Omit<WorkflowSubflow, 'id'>) => string;
+  updateSubflow: (workflowId: string, subflowId: string, patch: Partial<WorkflowSubflow>) => void;
+  deleteSubflow: (workflowId: string, subflowId: string) => void;
+  addLoraToSubflow: (workflowId: string, subflowId: string, lora: LoraSpec) => void;
+  updateSubflowLoraStrength: (workflowId: string, subflowId: string, loraName: string, strength: number) => void;
+  removeLoraFromSubflow: (workflowId: string, subflowId: string, loraName: string) => void;
+  resetDefaultWorkflows: () => void;
 
   // Actions
   sendDirectorMessage: (text: string) => Promise<void>;
@@ -110,6 +143,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [catalog, setCatalog] = useState<SwarmCatalogState>({ models: [], loras: [], params: null });
   const [mcpTools, setMcpTools] = useState<McpToolDefinition[]>([]);
   const [mcpLogs, setMcpLogs] = useState<McpInvocationLog[]>([]);
+  const [workflows, setWorkflows] = useState<WorkflowPreset[]>(DEFAULT_WORKFLOW_PRESETS);
+  const [activeWorkflowId, setActiveWorkflowId] = useState<string>(DEFAULT_WORKFLOW_PRESETS[0].id);
+  const [activeSubflowId, setActiveSubflowId] = useState<string | null>(
+    DEFAULT_WORKFLOW_PRESETS[0].subflows[0]?.id ?? null,
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -137,6 +175,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         setMessages(saved.messages?.length ? saved.messages : STARTER_MESSAGES);
         if (saved.preferredLlm) setPreferredLlm(saved.preferredLlm);
         if (saved.preferredImageProvider) setPreferredImageProvider(saved.preferredImageProvider);
+        if (saved.workflows?.length) {
+          setWorkflows(saved.workflows);
+          const wf =
+            saved.workflows.find((w) => w.id === saved.activeWorkflowId) ?? saved.workflows[0];
+          setActiveWorkflowId(wf.id);
+          const sf =
+            wf.subflows.find((s) => s.id === saved.activeSubflowId) ?? wf.subflows[0] ?? null;
+          setActiveSubflowId(sf?.id ?? null);
+        }
       }
       setHydrated(true);
     });
@@ -156,10 +203,24 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         messages,
         preferredLlm,
         preferredImageProvider,
+        workflows,
+        activeWorkflowId,
+        activeSubflowId: activeSubflowId ?? undefined,
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [hydrated, project, activePageId, assets, messages, preferredLlm, preferredImageProvider]);
+  }, [
+    hydrated,
+    project,
+    activePageId,
+    assets,
+    messages,
+    preferredLlm,
+    preferredImageProvider,
+    workflows,
+    activeWorkflowId,
+    activeSubflowId,
+  ]);
 
   const mergeServerAssets = useCallback((incoming: GeneratedAsset[]) => {
     if (!incoming.length) return;
@@ -225,6 +286,229 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(interval);
   }, [hasActiveJobs, mergeServerAssets]);
 
+  const activeWorkflow = useMemo(() => {
+    return workflows.find((w) => w.id === activeWorkflowId) ?? workflows[0] ?? DEFAULT_WORKFLOW_PRESETS[0];
+  }, [workflows, activeWorkflowId]);
+
+  const activeSubflow = useMemo(() => {
+    if (!activeSubflowId) return null;
+    return activeWorkflow.subflows.find((s) => s.id === activeSubflowId) ?? null;
+  }, [activeWorkflow, activeSubflowId]);
+
+  const resolvedWorkflow = useMemo(() => {
+    return resolveWorkflowConfig(activeWorkflow, activeSubflow);
+  }, [activeWorkflow, activeSubflow]);
+
+  const selectWorkflow = useCallback(
+    (workflowId: string, subflowId?: string | null) => {
+      const wf = workflows.find((w) => w.id === workflowId);
+      if (!wf) return;
+      setActiveWorkflowId(wf.id);
+      if (subflowId === null) {
+        setActiveSubflowId(null);
+      } else if (subflowId && wf.subflows.some((s) => s.id === subflowId)) {
+        setActiveSubflowId(subflowId);
+      } else {
+        setActiveSubflowId(wf.subflows[0]?.id ?? null);
+      }
+    },
+    [workflows],
+  );
+
+  const addWorkflow = useCallback(
+    (workflow: Omit<WorkflowPreset, 'id'>) => {
+      const id = `wf-${Date.now().toString(36)}`;
+      const created: WorkflowPreset = { ...workflow, id };
+      setWorkflows((prev) => [...prev, created]);
+      setActiveWorkflowId(id);
+      setActiveSubflowId(created.subflows[0]?.id ?? null);
+      showToast(`Created base workflow "${created.name}".`);
+      return id;
+    },
+    [showToast],
+  );
+
+  const updateWorkflow = useCallback(
+    (
+      workflowId: string,
+      patch: Partial<Pick<WorkflowPreset, 'name' | 'architecture' | 'description'>> & {
+        baseConfig?: Partial<WorkflowBaseConfig>;
+      },
+    ) => {
+      setWorkflows((prev) =>
+        prev.map((w) =>
+          w.id === workflowId
+            ? {
+                ...w,
+                name: patch.name ?? w.name,
+                architecture: patch.architecture ?? w.architecture,
+                description: patch.description ?? w.description,
+                baseConfig: patch.baseConfig
+                  ? { ...w.baseConfig, ...patch.baseConfig }
+                  : w.baseConfig,
+              }
+            : w,
+        ),
+      );
+    },
+    [],
+  );
+
+  const deleteWorkflow = useCallback(
+    (workflowId: string) => {
+      if (workflows.length <= 1) {
+        showToast('At least one base workflow preset must remain.');
+        return;
+      }
+      setWorkflows((prev) => {
+        const remaining = prev.filter((w) => w.id !== workflowId);
+        if (activeWorkflowId === workflowId && remaining[0]) {
+          setActiveWorkflowId(remaining[0].id);
+          setActiveSubflowId(remaining[0].subflows[0]?.id ?? null);
+        }
+        return remaining;
+      });
+      showToast('Workflow preset deleted.');
+    },
+    [workflows.length, activeWorkflowId, showToast],
+  );
+
+  const addSubflow = useCallback(
+    (workflowId: string, subflow: Omit<WorkflowSubflow, 'id'>) => {
+      const id = `sf-${Date.now().toString(36)}`;
+      const created: WorkflowSubflow = { ...subflow, id };
+      setWorkflows((prev) =>
+        prev.map((w) =>
+          w.id === workflowId ? { ...w, subflows: [...w.subflows, created] } : w,
+        ),
+      );
+      if (activeWorkflowId === workflowId) {
+        setActiveSubflowId(id);
+      }
+      showToast(`Added subflow "${created.name}".`);
+      return id;
+    },
+    [activeWorkflowId, showToast],
+  );
+
+  const updateSubflow = useCallback(
+    (workflowId: string, subflowId: string, patch: Partial<WorkflowSubflow>) => {
+      setWorkflows((prev) =>
+        prev.map((w) =>
+          w.id === workflowId
+            ? {
+                ...w,
+                subflows: w.subflows.map((s) =>
+                  s.id === subflowId ? { ...s, ...patch } : s,
+                ),
+              }
+            : w,
+        ),
+      );
+    },
+    [],
+  );
+
+  const deleteSubflow = useCallback(
+    (workflowId: string, subflowId: string) => {
+      setWorkflows((prev) =>
+        prev.map((w) => {
+          if (w.id !== workflowId) return w;
+          const remaining = w.subflows.filter((s) => s.id !== subflowId);
+          if (activeWorkflowId === workflowId && activeSubflowId === subflowId) {
+            setActiveSubflowId(remaining[0]?.id ?? null);
+          }
+          return { ...w, subflows: remaining };
+        }),
+      );
+      showToast('Subflow removed.');
+    },
+    [activeWorkflowId, activeSubflowId, showToast],
+  );
+
+  const addLoraToSubflow = useCallback(
+    (workflowId: string, subflowId: string, lora: LoraSpec) => {
+      const cleanName = lora.name.trim();
+      if (!cleanName) return;
+      const clampedStrength = Math.max(-2, Math.min(2, Number(lora.strength) || 0.8));
+      setWorkflows((prev) =>
+        prev.map((w) => {
+          if (w.id !== workflowId) return w;
+          return {
+            ...w,
+            subflows: w.subflows.map((s) => {
+              if (s.id !== subflowId) return s;
+              const exists = s.loras.some((l) => l.name === cleanName);
+              return {
+                ...s,
+                loras: exists
+                  ? s.loras.map((l) =>
+                      l.name === cleanName ? { name: cleanName, strength: clampedStrength } : l,
+                    )
+                  : [...s.loras, { name: cleanName, strength: clampedStrength }],
+              };
+            }),
+          };
+        }),
+      );
+      showToast(`Added LoRA "${cleanName.split('/').pop()}" (${clampedStrength.toFixed(2)}) to subflow.`);
+    },
+    [showToast],
+  );
+
+  const updateSubflowLoraStrength = useCallback(
+    (workflowId: string, subflowId: string, loraName: string, strength: number) => {
+      const clamped = Math.max(-2, Math.min(2, strength));
+      setWorkflows((prev) =>
+        prev.map((w) =>
+          w.id === workflowId
+            ? {
+                ...w,
+                subflows: w.subflows.map((s) =>
+                  s.id === subflowId
+                    ? {
+                        ...s,
+                        loras: s.loras.map((l) =>
+                          l.name === loraName ? { ...l, strength: clamped } : l,
+                        ),
+                      }
+                    : s,
+                ),
+              }
+            : w,
+        ),
+      );
+    },
+    [],
+  );
+
+  const removeLoraFromSubflow = useCallback(
+    (workflowId: string, subflowId: string, loraName: string) => {
+      setWorkflows((prev) =>
+        prev.map((w) =>
+          w.id === workflowId
+            ? {
+                ...w,
+                subflows: w.subflows.map((s) =>
+                  s.id === subflowId
+                    ? { ...s, loras: s.loras.filter((l) => l.name !== loraName) }
+                    : s,
+                ),
+              }
+            : w,
+        ),
+      );
+    },
+    [],
+  );
+
+  const resetDefaultWorkflows = useCallback(() => {
+    setWorkflows(DEFAULT_WORKFLOW_PRESETS);
+    setActiveWorkflowId(DEFAULT_WORKFLOW_PRESETS[0].id);
+    setActiveSubflowId(DEFAULT_WORKFLOW_PRESETS[0].subflows[0]?.id ?? null);
+    showToast('Restored Anima and Krea2 default workflows.');
+  }, [showToast]);
+
   const activePage = useMemo(() => {
     return project.pages.find((p) => p.id === activePageId) ?? project.pages[0];
   }, [project.pages, activePageId]);
@@ -254,54 +538,75 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (!mutations.length) return;
 
       let latestPageId: string | null = null;
-      setProject((prev) => {
-        const pages = [...prev.pages];
-        for (const m of mutations) {
-          if (m.type === 'upsert_page') {
-            const idx = pages.findIndex((p) => p.id === m.page.id);
-            if (idx >= 0) {
-              pages[idx] = m.page;
-            } else {
-              pages.push(m.page);
-            }
-            latestPageId = m.page.id;
-          } else if (m.type === 'assign_panel_asset') {
-            const idx = pages.findIndex((p) => p.id === m.pageId);
-            if (idx >= 0) {
-              const target = pages[idx];
-              pages[idx] = {
-                ...target,
-                panels: target.panels.map((panel) =>
-                  panel.id === m.panelId
-                    ? { ...panel, assetId: m.assetId, caption: m.caption ?? panel.caption }
-                    : panel,
-                ),
-              };
-              latestPageId = m.pageId;
-            }
-          } else if (m.type === 'add_text_element') {
-            const idx = pages.findIndex((p) => p.id === m.pageId);
-            if (idx >= 0) {
-              const target = pages[idx];
-              pages[idx] = {
-                ...target,
-                textElements: [...target.textElements, m.element],
-              };
-              latestPageId = m.pageId;
+      const pageMutations = mutations.filter(
+        (m) =>
+          m.type === 'upsert_page' ||
+          m.type === 'assign_panel_asset' ||
+          m.type === 'add_text_element',
+      );
+      const workflowMutations = mutations.filter(
+        (m) => m.type === 'select_workflow' || m.type === 'add_lora_to_subflow',
+      );
+
+      for (const wm of workflowMutations) {
+        if (wm.type === 'select_workflow') {
+          setActiveWorkflowId(wm.workflowId);
+          setActiveSubflowId(wm.subflowId ?? null);
+        } else if (wm.type === 'add_lora_to_subflow') {
+          addLoraToSubflow(wm.workflowId, wm.subflowId, wm.lora);
+        }
+      }
+
+      if (pageMutations.length > 0) {
+        setProject((prev) => {
+          const pages = [...prev.pages];
+          for (const m of pageMutations) {
+            if (m.type === 'upsert_page') {
+              const idx = pages.findIndex((p) => p.id === m.page.id);
+              if (idx >= 0) {
+                pages[idx] = m.page;
+              } else {
+                pages.push(m.page);
+              }
+              latestPageId = m.page.id;
+            } else if (m.type === 'assign_panel_asset') {
+              const idx = pages.findIndex((p) => p.id === m.pageId);
+              if (idx >= 0) {
+                const target = pages[idx];
+                pages[idx] = {
+                  ...target,
+                  panels: target.panels.map((panel) =>
+                    panel.id === m.panelId
+                      ? { ...panel, assetId: m.assetId, caption: m.caption ?? panel.caption }
+                      : panel,
+                  ),
+                };
+                latestPageId = m.pageId;
+              }
+            } else if (m.type === 'add_text_element') {
+              const idx = pages.findIndex((p) => p.id === m.pageId);
+              if (idx >= 0) {
+                const target = pages[idx];
+                pages[idx] = {
+                  ...target,
+                  textElements: [...target.textElements, m.element],
+                };
+                latestPageId = m.pageId;
+              }
             }
           }
-        }
-        return {
-          ...prev,
-          pages: pages.map((p, i) => ({ ...p, pageNumber: i + 1 })),
-          updatedAt: new Date().toISOString(),
-        };
-      });
+          return {
+            ...prev,
+            pages: pages.map((p, i) => ({ ...p, pageNumber: i + 1 })),
+            updatedAt: new Date().toISOString(),
+          };
+        });
+      }
       if (latestPageId) {
         setActivePageId(latestPageId);
       }
     },
-    [mergeServerAssets],
+    [mergeServerAssets, addLoraToSubflow],
   );
 
   const buildWorkspaceSnapshot = useCallback((): WorkspaceSnapshot => {
@@ -309,6 +614,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       projectTitle: project.title,
       format: project.format,
       activePageId: activePage.id,
+      activeWorkflowId: activeWorkflow.id,
+      activeSubflowId: activeSubflow?.id,
+      workflows,
       pages: project.pages.map((p) => ({
         id: p.id,
         pageNumber: p.pageNumber,
@@ -337,7 +645,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         loras: a.params.loras,
       })),
     };
-  }, [project, activePage.id, assets]);
+  }, [project, activePage.id, activeWorkflow.id, activeSubflow?.id, workflows, assets]);
 
   const sendDirectorMessage = useCallback(
     async (text: string) => {
@@ -752,8 +1060,25 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     catalog,
     mcpTools,
     mcpLogs,
+    workflows,
+    activeWorkflowId: activeWorkflow.id,
+    activeSubflowId: activeSubflow?.id ?? null,
+    activeWorkflow,
+    activeSubflow,
+    resolvedWorkflow,
     toastMessage,
     showToast,
+    selectWorkflow,
+    addWorkflow,
+    updateWorkflow,
+    deleteWorkflow,
+    addSubflow,
+    updateSubflow,
+    deleteSubflow,
+    addLoraToSubflow,
+    updateSubflowLoraStrength,
+    removeLoraFromSubflow,
+    resetDefaultWorkflows,
     sendDirectorMessage,
     iteratePanelInDirector,
     iterateAssetInDirector,

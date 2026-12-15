@@ -1,4 +1,11 @@
-import type { DirectorMessage, GeneratedAsset, ImageProviderId, LlmProviderId, StudioProject } from '../shared/types.ts';
+import type {
+  DirectorMessage,
+  GeneratedAsset,
+  ImageProviderId,
+  LlmProviderId,
+  StudioProject,
+  WorkflowPreset,
+} from '../shared/types.ts';
 
 const DB_NAME = 'inkframe_studio_db';
 const STORE_NAME = 'workspace';
@@ -12,6 +19,9 @@ export interface PersistedStudioState {
   messages: DirectorMessage[];
   preferredLlm: LlmProviderId;
   preferredImageProvider: ImageProviderId;
+  workflows?: WorkflowPreset[];
+  activeWorkflowId?: string;
+  activeSubflowId?: string;
 }
 
 function openDb(): Promise<IDBDatabase> {

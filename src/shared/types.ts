@@ -134,6 +134,35 @@ export interface DirectorMessage {
   timestamp: string;
 }
 
+export interface WorkflowBaseConfig {
+  model: string;
+  negativePrompt: string;
+  cfgScale: number;
+  steps: number;
+  sampler: string;
+  scheduler: string;
+  width: number;
+  height: number;
+}
+
+export interface WorkflowSubflow {
+  id: string;
+  name: string;
+  description: string;
+  loras: LoraSpec[];
+  promptPrefix?: string;
+  overrides?: Partial<Omit<WorkflowBaseConfig, 'model'>>;
+}
+
+export interface WorkflowPreset {
+  id: string;
+  name: string;
+  architecture: string;
+  description: string;
+  baseConfig: WorkflowBaseConfig;
+  subflows: WorkflowSubflow[];
+}
+
 export type WorkspaceMutation =
   | {
       type: 'upsert_page';
@@ -150,6 +179,17 @@ export type WorkspaceMutation =
       type: 'add_text_element';
       pageId: string;
       element: TextElement;
+    }
+  | {
+      type: 'select_workflow';
+      workflowId: string;
+      subflowId?: string;
+    }
+  | {
+      type: 'add_lora_to_subflow';
+      workflowId: string;
+      subflowId: string;
+      lora: LoraSpec;
     };
 
 export interface SwarmModelItem {
@@ -223,6 +263,9 @@ export interface WorkspaceSnapshot {
   projectTitle: string;
   format: PageMode;
   activePageId: string;
+  activeWorkflowId?: string;
+  activeSubflowId?: string;
+  workflows?: WorkflowPreset[];
   pages: Array<{
     id: string;
     pageNumber: number;

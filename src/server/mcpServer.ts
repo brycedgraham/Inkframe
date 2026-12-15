@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { createPageFromTemplate } from '../shared/templates.ts';
+import { DEFAULT_WORKFLOW_PRESETS, resolveWorkflowConfig } from '../shared/workflows.ts';
 import type {
   GeneratedAsset,
   GenerationJob,
@@ -9,6 +10,7 @@ import type {
   PageMode,
   TailDirection,
   TextElementKind,
+  WorkflowPreset,
   WorkspaceMutation,
 } from '../shared/types.ts';
 import { queueManager } from './queueManager.ts';
@@ -168,6 +170,46 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       required: ['page_id', 'kind', 'text'],
     },
   },
+  {
+    name: 'studio_list_workflows',
+    category: 'studio',
+    description:
+      'List all hierarchical base-model workflows (e.g. Anima, Krea2) and their LoRA subflows with resolved CFG, steps, sampler, and scheduler defaults.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'studio_select_workflow',
+    category: 'studio',
+    description:
+      'Switch the active base-model workflow and optional subflow so subsequent generations inherit that model, LoRAs, CFG, steps, sampler, and scheduler.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workflow_id: { type: 'string', description: 'Base workflow ID or name (e.g. wf-anima, wf-krea2, Anima, Krea2).' },
+        subflow_id: { type: 'string', description: 'Optional subflow ID or name belonging to the chosen base workflow.' },
+      },
+      required: ['workflow_id'],
+    },
+  },
+  {
+    name: 'studio_add_lora_to_subflow',
+    category: 'studio',
+    description:
+      'Add a subsequent LoRA (with strength) onto an existing workflow subflow on the fly so future runs with that subflow include it automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workflow_id: { type: 'string', description: 'Parent base workflow ID (defaults to currently active workflow).' },
+        subflow_id: { type: 'string', description: 'Target subflow ID (defaults to currently active subflow).' },
+        lora_name: { type: 'string', description: 'LoRA model path/name (e.g. lighting/golden_lantern_rim).' },
+        strength: { type: 'number', description: 'LoRA weight between -2.0 and 2.0 (default 0.75).' },
+      },
+      required: ['lora_name'],
+    },
+  },
 ];
 
 const invocationLogs: McpInvocationLog[] = [];
@@ -180,6 +222,9 @@ export interface ToolExecutionContext {
   source: McpInvocationLog['source'];
   preferredImageProvider?: ImageProviderId;
   nextPageNumber?: number;
+  workflows?: WorkflowPreset[];
+  activeWorkflowId?: string;
+  activeSubflowId?: string;
   mutations: WorkspaceMutation[];
   createdJobs: GenerationJob[];
   createdAssets: GeneratedAsset[];
@@ -224,20 +269,54 @@ export async function executeMcpTool(
       case 'swarm_generate_image': {
         const targetPageId = typeof args.target_page_id === 'string' ? args.target_page_id : undefined;
         const targetPanelId = typeof args.target_panel_id === 'string' ? args.target_panel_id : undefined;
+
+        const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
+        const activeWf =
+          workflows.find((w) => w.id === ctx.activeWorkflowId) ?? workflows[0];
+        const activeSf =
+          activeWf?.subflows.find((s) => s.id === ctx.activeSubflowId) ?? activeWf?.subflows[0];
+        const wfDefaults = activeWf ? resolveWorkflowConfig(activeWf, activeSf) : null;
+
+        const explicitLoras = Array.isArray(args.loras)
+          ? (args.loras as Array<{ name: string; strength: number }>)
+          : undefined;
+
         const { completion } = queueManager.enqueue(
           {
             prompt: String(args.prompt ?? ''),
-            negativePrompt: typeof args.negative_prompt === 'string' ? args.negative_prompt : '',
-            model: typeof args.model === 'string' ? args.model : 'Flux/flux1-dev-fp8',
-            loras: Array.isArray(args.loras)
-              ? (args.loras as Array<{ name: string; strength: number }>)
-              : [],
-            cfgScale: args.cfg_scale !== undefined ? Number(args.cfg_scale) : 6.5,
-            steps: args.steps !== undefined ? Number(args.steps) : 24,
-            sampler: typeof args.sampler === 'string' ? args.sampler : 'euler',
-            scheduler: typeof args.scheduler === 'string' ? args.scheduler : 'normal',
-            width: args.width !== undefined ? Number(args.width) : 1024,
-            height: args.height !== undefined ? Number(args.height) : 768,
+            negativePrompt:
+              typeof args.negative_prompt === 'string'
+                ? args.negative_prompt
+                : (wfDefaults?.negativePrompt ?? ''),
+            model:
+              typeof args.model === 'string' && args.model.trim()
+                ? args.model
+                : (wfDefaults?.model ?? 'Anima/anima_preview_aesthetic'),
+            loras: explicitLoras ?? wfDefaults?.loras ?? [],
+            cfgScale:
+              args.cfg_scale !== undefined
+                ? Number(args.cfg_scale)
+                : (wfDefaults?.cfgScale ?? 4.0),
+            steps:
+              args.steps !== undefined
+                ? Number(args.steps)
+                : (wfDefaults?.steps ?? 35),
+            sampler:
+              typeof args.sampler === 'string' && args.sampler.trim()
+                ? args.sampler
+                : (wfDefaults?.sampler ?? 'er_sde'),
+            scheduler:
+              typeof args.scheduler === 'string' && args.scheduler.trim()
+                ? args.scheduler
+                : (wfDefaults?.scheduler ?? 'simple'),
+            width:
+              args.width !== undefined
+                ? Number(args.width)
+                : (wfDefaults?.width ?? 1152),
+            height:
+              args.height !== undefined
+                ? Number(args.height)
+                : (wfDefaults?.height ?? 768),
             seed: args.seed !== undefined ? Number(args.seed) : -1,
             shotType: typeof args.shot_type === 'string' ? args.shot_type : undefined,
           },
@@ -377,6 +456,101 @@ export async function executeMcpTool(
         ctx.mutations.push({ type: 'add_text_element', pageId, element });
         result = { ok: true, pageId, element };
         summary = `Added ${kind} block to ${pageId}: "${text.slice(0, 40)}${text.length > 40 ? '…' : ''}"`;
+        break;
+      }
+
+      case 'studio_list_workflows': {
+        const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
+        result = {
+          activeWorkflowId: ctx.activeWorkflowId ?? workflows[0]?.id,
+          activeSubflowId: ctx.activeSubflowId ?? workflows[0]?.subflows[0]?.id,
+          workflows: workflows.map((wf) => ({
+            id: wf.id,
+            name: wf.name,
+            architecture: wf.architecture,
+            baseConfig: wf.baseConfig,
+            subflows: wf.subflows.map((sf) => ({
+              id: sf.id,
+              name: sf.name,
+              loras: sf.loras,
+              resolved: resolveWorkflowConfig(wf, sf),
+            })),
+          })),
+        };
+        summary = `Listed ${workflows.length} hierarchical workflow preset(s).`;
+        break;
+      }
+
+      case 'studio_select_workflow': {
+        const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
+        const rawWf = String(args.workflow_id ?? '').trim().toLowerCase();
+        const wf = workflows.find(
+          (w) => w.id.toLowerCase() === rawWf || w.name.toLowerCase() === rawWf,
+        );
+        if (!wf) {
+          throw new Error(`Workflow "${String(args.workflow_id ?? '')}" not found.`);
+        }
+        const rawSf = typeof args.subflow_id === 'string' ? args.subflow_id.trim().toLowerCase() : '';
+        const sf = rawSf
+          ? wf.subflows.find(
+              (s) => s.id.toLowerCase() === rawSf || s.name.toLowerCase() === rawSf,
+            )
+          : wf.subflows[0];
+        ctx.activeWorkflowId = wf.id;
+        ctx.activeSubflowId = sf?.id;
+        ctx.mutations.push({
+          type: 'select_workflow',
+          workflowId: wf.id,
+          subflowId: sf?.id,
+        });
+        const resolved = resolveWorkflowConfig(wf, sf);
+        result = { ok: true, activeWorkflowId: wf.id, activeSubflowId: sf?.id, resolved };
+        summary = `Switched workflow to ${wf.name}${sf ? ` → ${sf.name}` : ''} (${resolved.sampler}/${resolved.scheduler}, CFG ${resolved.cfgScale}, ${resolved.steps} steps).`;
+        break;
+      }
+
+      case 'studio_add_lora_to_subflow': {
+        const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
+        const rawWf = typeof args.workflow_id === 'string' ? args.workflow_id.trim().toLowerCase() : '';
+        const wf =
+          (rawWf
+            ? workflows.find(
+                (w) => w.id.toLowerCase() === rawWf || w.name.toLowerCase() === rawWf,
+              )
+            : workflows.find((w) => w.id === ctx.activeWorkflowId)) ?? workflows[0];
+        if (!wf) throw new Error('No target workflow found.');
+
+        const rawSf = typeof args.subflow_id === 'string' ? args.subflow_id.trim().toLowerCase() : '';
+        const sf =
+          (rawSf
+            ? wf.subflows.find(
+                (s) => s.id.toLowerCase() === rawSf || s.name.toLowerCase() === rawSf,
+              )
+            : wf.subflows.find((s) => s.id === ctx.activeSubflowId)) ?? wf.subflows[0];
+        if (!sf) throw new Error(`Workflow "${wf.name}" has no subflows.`);
+
+        const loraName = String(args.lora_name ?? '').trim();
+        if (!loraName) throw new Error('lora_name is required.');
+        const strength = Number.isFinite(Number(args.strength))
+          ? Math.max(-2, Math.min(2, Number(args.strength)))
+          : 0.75;
+
+        // Update local context copy so subsequent tool calls in the same turn inherit it immediately
+        const existingIdx = sf.loras.findIndex((l) => l.name === loraName);
+        if (existingIdx >= 0) {
+          sf.loras[existingIdx] = { name: loraName, strength };
+        } else {
+          sf.loras = [...sf.loras, { name: loraName, strength }];
+        }
+
+        ctx.mutations.push({
+          type: 'add_lora_to_subflow',
+          workflowId: wf.id,
+          subflowId: sf.id,
+          lora: { name: loraName, strength },
+        });
+        result = { ok: true, workflowId: wf.id, subflowId: sf.id, lora: { name: loraName, strength }, loras: sf.loras };
+        summary = `Added LoRA ${loraName} (${strength}) to ${wf.name} → ${sf.name}.`;
         break;
       }
 

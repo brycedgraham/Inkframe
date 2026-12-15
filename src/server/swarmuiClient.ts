@@ -2,6 +2,22 @@ import type { GenerationParams, SwarmModelItem, SwarmT2IParamsInfo } from '../sh
 
 const REFERENCE_MODELS: SwarmModelItem[] = [
   {
+    name: 'Anima/anima_preview_aesthetic',
+    title: 'Anima Preview Aesthetic',
+    subtype: 'Stable-Diffusion',
+    architecture: 'Anima / Cosmos',
+    description: 'High-precision anime and comic illustration checkpoint tuned for er_sde sampler, simple scheduler, and CFG 4.0.',
+    source: 'catalog_reference',
+  },
+  {
+    name: 'Flux/flux1-krea-dev-fp8',
+    title: 'Krea2 (FLUX.1 Krea Dev FP8)',
+    subtype: 'Stable-Diffusion',
+    architecture: 'FLUX.1 Krea',
+    description: 'Rectified-flow Krea2 model calibrated for CFG 1.0, 24 steps, Euler sampler, and natural editorial lighting.',
+    source: 'catalog_reference',
+  },
+  {
     name: 'Flux/flux1-dev-fp8',
     title: 'FLUX.1 Dev (FP8)',
     subtype: 'Stable-Diffusion',
@@ -109,6 +125,7 @@ const REFERENCE_LORAS: SwarmModelItem[] = [
 const REFERENCE_PARAMS: SwarmT2IParamsInfo = {
   source: 'catalog_reference',
   samplers: [
+    'er_sde',
     'euler',
     'euler_ancestral',
     'dpmpp_2m',
@@ -118,7 +135,7 @@ const REFERENCE_PARAMS: SwarmT2IParamsInfo = {
     'heun',
     'lcm',
   ],
-  schedulers: ['normal', 'karras', 'exponential', 'sgm_uniform', 'simple', 'beta', 'ddim_uniform'],
+  schedulers: ['simple', 'normal', 'kl_optimal', 'beta', 'karras', 'exponential', 'sgm_uniform', 'ddim_uniform'],
   defaultSteps: 24,
   minSteps: 1,
   maxSteps: 100,

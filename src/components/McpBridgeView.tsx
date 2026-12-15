@@ -72,6 +72,25 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
     null,
     2,
   ),
+  studio_list_workflows: JSON.stringify({}, null, 2),
+  studio_select_workflow: JSON.stringify(
+    {
+      workflow_id: 'wf-krea2',
+      subflow_id: 'sf-krea2-storybook',
+    },
+    null,
+    2,
+  ),
+  studio_add_lora_to_subflow: JSON.stringify(
+    {
+      workflow_id: 'wf-anima',
+      subflow_id: 'sf-anima-ink',
+      lora_name: 'lighting/golden_lantern_rim',
+      strength: 0.7,
+    },
+    null,
+    2,
+  ),
 };
 
 export function McpBridgeView() {
