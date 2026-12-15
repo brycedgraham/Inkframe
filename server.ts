@@ -1,0 +1,220 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
+import { DEFAULT_DIRECTOR_SYSTEM_PROMPT, runDirectorTurn } from './src/server/directorAgent.ts';
+import { handleMcpJsonRpc, getMcpLogs, MCP_TOOLS } from './src/server/mcpServer.ts';
+import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
+import { queueManager } from './src/server/queueManager.ts';
+import { swarmuiClient } from './src/server/swarmuiClient.ts';
+import type { ImageProviderId, LlmProviderId, ProviderStatus } from './src/shared/types.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+
+  // 1. Provider & System Status
+  app.get('/api/status', async (_req, res) => {
+    const swarmStatus = await swarmuiClient.checkConnection();
+    const openaiConfigured = Boolean(process.env.OPENAI_API_KEY?.trim());
+    const openaiModel = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+    const geminiConfigured = Boolean(
+      process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY',
+    );
+
+    const status: ProviderStatus = {
+      swarmui: swarmStatus,
+      openai: {
+        configured: openaiConfigured,
+        model: openaiModel,
+        message: openaiConfigured
+          ? `OpenAI API configured (${openaiModel}).`
+          : 'Set OPENAI_API_KEY in server secrets for OpenAI LLM & Images.',
+      },
+      gemini: {
+        configured: geminiConfigured,
+        model: 'gemini-4-hydrogen',
+        message: geminiConfigured
+          ? 'Built-in Gemini Art Director active (gemini-4-hydrogen).'
+          : 'GEMINI_API_KEY not detected in server environment.',
+      },
+      defaultLlm: openaiConfigured ? 'openai' : 'gemini',
+      defaultImageProvider: swarmStatus.connected
+        ? 'swarmui'
+        : openaiConfigured
+          ? 'openai'
+          : 'storyboard_draft',
+    };
+    res.json(status);
+  });
+
+  // 2. Art Director System Prompt & Conversational Agent Loop
+  app.get('/api/director/default-prompt', (_req, res) => {
+    res.json({ systemPrompt: DEFAULT_DIRECTOR_SYSTEM_PROMPT });
+  });
+
+  app.post('/api/director/chat', async (req, res) => {
+    try {
+      const body = req.body as {
+        messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        systemPrompt?: string;
+        workspace?: unknown;
+        preferredLlm?: LlmProviderId;
+        preferredImageProvider?: ImageProviderId;
+      };
+      const result = await runDirectorTurn({
+        messages: body.messages ?? [],
+        systemPrompt: body.systemPrompt,
+        workspace: body.workspace as Parameters<typeof runDirectorTurn>[0]['workspace'],
+        preferredLlm: body.preferredLlm,
+        preferredImageProvider: body.preferredImageProvider,
+      });
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Art Director request failed.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // 3. Generation Queue & Direct Enqueue
+  app.get('/api/queue', (_req, res) => {
+    res.json({
+      jobs: queueManager.listJobs(),
+      assets: queueManager.listAssets(),
+    });
+  });
+
+  app.post('/api/queue/enqueue', async (req, res) => {
+    try {
+      const body = req.body as {
+        params?: Record<string, unknown>;
+        provider?: ImageProviderId;
+        title?: string;
+        targetPageId?: string;
+        targetPanelId?: string;
+        wait?: boolean;
+      };
+      const { job, completion } = queueManager.enqueue(body.params ?? {}, {
+        triggeredBy: 'manual',
+        provider: body.provider,
+        title: body.title,
+        targetPageId: body.targetPageId,
+        targetPanelId: body.targetPanelId,
+      });
+
+      if (body.wait) {
+        const finished = await completion;
+        res.json(finished);
+      } else {
+        res.status(202).json({ job });
+      }
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid generation parameters.',
+      });
+    }
+  });
+
+  app.post('/api/queue/:id/cancel', (req, res) => {
+    const cancelled = queueManager.cancelJob(req.params.id);
+    if (!cancelled) {
+      res.status(404).json({ error: 'Job not found or already finished.' });
+      return;
+    }
+    res.json({ job: cancelled });
+  });
+
+  app.post('/api/queue/:id/retry', (req, res) => {
+    const retried = queueManager.retryJob(req.params.id);
+    if (!retried) {
+      res.status(404).json({ error: 'Original job not found.' });
+      return;
+    }
+    res.status(202).json({ job: retried.job });
+  });
+
+  // 4. SwarmUI Catalog Introspection
+  app.get('/api/swarm/catalog', async (req, res) => {
+    try {
+      const query = typeof req.query.q === 'string' ? req.query.q : '';
+      const [models, loras, params] = await Promise.all([
+        swarmuiClient.listModels('Stable-Diffusion', query),
+        swarmuiClient.listModels('LoRA', query),
+        swarmuiClient.listT2IParams(),
+      ]);
+      res.json({ models, loras, params });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load SwarmUI catalog.',
+      });
+    }
+  });
+
+  // 5. Built-In MCP JSON-RPC 2.0 Endpoint & Inspector Logs
+  app.get('/api/mcp/tools', (_req, res) => {
+    res.json({ tools: MCP_TOOLS });
+  });
+
+  app.get('/api/mcp/logs', (_req, res) => {
+    res.json({ logs: getMcpLogs() });
+  });
+
+  app.post('/api/mcp', async (req, res) => {
+    try {
+      const sourceHeader = req.header('X-Inkframe-Source');
+      const source = sourceHeader === 'explorer' ? 'explorer' : 'external_rpc';
+      const rpcResponse = await handleMcpJsonRpc(req.body ?? {}, source);
+      res.json(rpcResponse);
+    } catch (err) {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32603,
+          message: err instanceof Error ? err.message : 'Internal MCP error',
+        },
+      });
+    }
+  });
+
+  // 6. Exportable Python SwarmUI MCP Bridge Bundle
+  app.get('/api/python-bridge', (_req, res) => {
+    res.json({ files: getPythonBridgeFiles() });
+  });
+
+  // 7. Vite Dev Middleware or Production Static Files
+  const isProd = process.env.NODE_ENV === 'production';
+  if (!isProd) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Inkframe Studio listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Inkframe server:', err);
+  process.exit(1);
+});

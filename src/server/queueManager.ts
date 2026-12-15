@@ -1,0 +1,216 @@
+import crypto from 'node:crypto';
+import type {
+  GeneratedAsset,
+  GenerationJob,
+  GenerationParams,
+  ImageProviderId,
+} from '../shared/types.ts';
+import { resolveImageProvider, runImageGeneration } from './imageProviders.ts';
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function sanitizeGenerationParams(input: Partial<GenerationParams>): GenerationParams {
+  const prompt = String(input.prompt ?? '').trim();
+  if (!prompt) {
+    throw new Error('Generation prompt is required.');
+  }
+  const loras = Array.isArray(input.loras)
+    ? input.loras
+        .filter((l) => l && typeof l.name === 'string' && l.name.trim().length > 0)
+        .slice(0, 8)
+        .map((l) => ({
+          name: l.name.trim(),
+          strength: Number.isFinite(Number(l.strength)) ? clamp(Number(l.strength), -2, 2) : 0.8,
+        }))
+    : [];
+
+  return {
+    prompt,
+    negativePrompt: typeof input.negativePrompt === 'string' ? input.negativePrompt.trim() : '',
+    model:
+      typeof input.model === 'string' && input.model.trim()
+        ? input.model.trim()
+        : 'Flux/flux1-dev-fp8',
+    loras,
+    cfgScale: Number.isFinite(Number(input.cfgScale)) ? clamp(Number(input.cfgScale), 1, 20) : 6.5,
+    steps: Number.isFinite(Number(input.steps)) ? Math.round(clamp(Number(input.steps), 1, 100)) : 24,
+    sampler: typeof input.sampler === 'string' && input.sampler.trim() ? input.sampler.trim() : 'euler',
+    scheduler:
+      typeof input.scheduler === 'string' && input.scheduler.trim() ? input.scheduler.trim() : 'normal',
+    width: Number.isFinite(Number(input.width))
+      ? Math.round(clamp(Number(input.width), 256, 2048) / 64) * 64
+      : 1024,
+    height: Number.isFinite(Number(input.height))
+      ? Math.round(clamp(Number(input.height), 256, 2048) / 64) * 64
+      : 768,
+    seed: Number.isFinite(Number(input.seed)) ? Math.floor(Number(input.seed)) : -1,
+    provider: input.provider,
+    referenceAssetId: input.referenceAssetId,
+    shotType: input.shotType,
+  };
+}
+
+export class QueueManager {
+  private jobs: GenerationJob[] = [];
+  private assets = new Map<string, GeneratedAsset>();
+  private running = false;
+
+  public listJobs(): GenerationJob[] {
+    return [...this.jobs];
+  }
+
+  public getJob(id: string): GenerationJob | undefined {
+    return this.jobs.find((j) => j.id === id);
+  }
+
+  public getAsset(id: string): GeneratedAsset | undefined {
+    return this.assets.get(id);
+  }
+
+  public listAssets(): GeneratedAsset[] {
+    return Array.from(this.assets.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+  }
+
+  public enqueue(
+    rawParams: Partial<GenerationParams>,
+    options: {
+      triggeredBy: GenerationJob['triggeredBy'];
+      provider?: ImageProviderId;
+      targetPageId?: string;
+      targetPanelId?: string;
+      title?: string;
+    },
+  ): { job: GenerationJob; completion: Promise<{ job: GenerationJob; asset?: GeneratedAsset }> } {
+    const params = sanitizeGenerationParams({ ...rawParams, provider: options.provider ?? rawParams.provider });
+    const resolvedProvider = resolveImageProvider(params.provider);
+
+    const job: GenerationJob = {
+      id: `job-${crypto.randomUUID().slice(0, 8)}`,
+      status: 'queued',
+      provider: resolvedProvider,
+      params,
+      createdAt: new Date().toISOString(),
+      triggeredBy: options.triggeredBy,
+      targetPageId: options.targetPageId,
+      targetPanelId: options.targetPanelId,
+    };
+
+    this.jobs.unshift(job);
+    if (this.jobs.length > 80) {
+      this.jobs = this.jobs.slice(0, 80);
+    }
+
+    const completion = new Promise<{ job: GenerationJob; asset?: GeneratedAsset }>((resolve) => {
+      this.waiters.set(job.id, { resolve, title: options.title });
+    });
+
+    void this.processNext();
+    return { job, completion };
+  }
+
+  private waiters = new Map<
+    string,
+    {
+      resolve: (value: { job: GenerationJob; asset?: GeneratedAsset }) => void;
+      title?: string;
+    }
+  >();
+
+  public cancelJob(id: string): GenerationJob | null {
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job || (job.status !== 'queued' && job.status !== 'running')) {
+      return null;
+    }
+    job.status = 'cancelled';
+    job.completedAt = new Date().toISOString();
+    const waiter = this.waiters.get(job.id);
+    if (waiter) {
+      this.waiters.delete(job.id);
+      waiter.resolve({ job });
+    }
+    return job;
+  }
+
+  public retryJob(id: string): { job: GenerationJob; completion: Promise<{ job: GenerationJob; asset?: GeneratedAsset }> } | null {
+    const prev = this.jobs.find((j) => j.id === id);
+    if (!prev) return null;
+    return this.enqueue(prev.params, {
+      triggeredBy: 'retry',
+      provider: prev.provider,
+      targetPageId: prev.targetPageId,
+      targetPanelId: prev.targetPanelId,
+    });
+  }
+
+  private async processNext(): Promise<void> {
+    if (this.running) return;
+    // Process oldest queued job first (FIFO)
+    const next = [...this.jobs].reverse().find((j) => j.status === 'queued');
+    if (!next) return;
+
+    this.running = true;
+    const startMs = Date.now();
+    next.status = 'running';
+    next.startedAt = new Date().toISOString();
+
+    let createdAsset: GeneratedAsset | undefined;
+    try {
+      const result = await runImageGeneration(next.params, next.provider);
+      if ((next.status as string) !== 'cancelled') {
+        next.params = { ...next.params, seed: result.seedUsed };
+        const assetId = `asset-${crypto.randomUUID().slice(0, 8)}`;
+        const waiterMeta = this.waiters.get(next.id);
+        const rawTitle =
+          waiterMeta?.title ||
+          next.params.prompt
+            .split(/[,.]/)[0]
+            .trim()
+            .slice(0, 42) ||
+          'Generated Artwork';
+
+        createdAsset = {
+          id: assetId,
+          jobId: next.id,
+          title: rawTitle,
+          dataUrl: result.dataUrl,
+          prompt: next.params.prompt,
+          params: next.params,
+          provider: next.provider,
+          favorite: false,
+          tags: [
+            next.provider === 'storyboard_draft' ? 'storyboard-draft' : next.provider,
+            next.params.model.split('/').pop() || next.params.model,
+            ...next.params.loras.map((l) => l.name.split('/').pop() || l.name),
+          ],
+          createdAt: new Date().toISOString(),
+        };
+        this.assets.set(assetId, createdAsset);
+        next.assetId = assetId;
+        next.status = 'completed';
+        next.completedAt = new Date().toISOString();
+        next.durationMs = Date.now() - startMs;
+      }
+    } catch (err) {
+      if ((next.status as string) !== 'cancelled') {
+        next.status = 'failed';
+        next.error = err instanceof Error ? err.message : 'Image generation failed.';
+        next.completedAt = new Date().toISOString();
+        next.durationMs = Date.now() - startMs;
+      }
+    } finally {
+      const waiter = this.waiters.get(next.id);
+      if (waiter) {
+        this.waiters.delete(next.id);
+        waiter.resolve({ job: next, asset: createdAsset });
+      }
+      this.running = false;
+      void this.processNext();
+    }
+  }
+}
+
+export const queueManager = new QueueManager();

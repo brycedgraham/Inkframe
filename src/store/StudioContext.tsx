@@ -1,0 +1,790 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { STARTER_ASSETS, STARTER_MESSAGES, STARTER_PROJECT } from '../data/starterProject.ts';
+import { createPageFromTemplate, getTemplateById } from '../shared/templates.ts';
+import type {
+  DirectorMessage,
+  GeneratedAsset,
+  GenerationJob,
+  GenerationParams,
+  ImageProviderId,
+  LlmProviderId,
+  McpInvocationLog,
+  McpToolDefinition,
+  PageData,
+  PageMode,
+  PanelData,
+  ProviderStatus,
+  StudioProject,
+  SwarmModelItem,
+  SwarmT2IParamsInfo,
+  TextElement,
+  WorkspaceMutation,
+  WorkspaceSnapshot,
+} from '../shared/types.ts';
+import { clearPersistedState, loadPersistedState, savePersistedState } from './studioDb.ts';
+
+export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp';
+
+interface SwarmCatalogState {
+  models: SwarmModelItem[];
+  loras: SwarmModelItem[];
+  params: SwarmT2IParamsInfo | null;
+}
+
+interface StudioContextValue {
+  activeTab: NavTab;
+  setActiveTab: (tab: NavTab) => void;
+  project: StudioProject;
+  activePageId: string;
+  activePage: PageData;
+  setActivePageId: (id: string) => void;
+  assets: GeneratedAsset[];
+  assetsById: Map<string, GeneratedAsset>;
+  jobs: GenerationJob[];
+  messages: DirectorMessage[];
+  isDirectorThinking: boolean;
+  directorError: string | null;
+  directorDraftInput: string;
+  setDirectorDraftInput: (text: string) => void;
+  preferredLlm: LlmProviderId;
+  setPreferredLlm: (p: LlmProviderId) => void;
+  preferredImageProvider: ImageProviderId;
+  setPreferredImageProvider: (p: ImageProviderId) => void;
+  providerStatus: ProviderStatus | null;
+  catalog: SwarmCatalogState;
+  mcpTools: McpToolDefinition[];
+  mcpLogs: McpInvocationLog[];
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+
+  // Actions
+  sendDirectorMessage: (text: string) => Promise<void>;
+  iteratePanelInDirector: (pageId: string, panel: PanelData) => void;
+  iterateAssetInDirector: (asset: GeneratedAsset) => void;
+  updateProjectMeta: (patch: Partial<Pick<StudioProject, 'title' | 'subtitle' | 'systemPrompt' | 'defaultStylePrompt'>>) => void;
+  addPage: (mode: PageMode, templateId?: string) => void;
+  deletePage: (pageId: string) => void;
+  updatePage: (pageId: string, updater: (page: PageData) => PageData) => void;
+  applyPageTemplate: (pageId: string, mode: PageMode, templateId: string) => void;
+  assignAssetToPanel: (pageId: string, panelId: string, assetId: string | undefined) => void;
+  updatePanel: (pageId: string, panelId: string, patch: Partial<PanelData>) => void;
+  addTextElement: (pageId: string, element: TextElement) => void;
+  updateTextElement: (pageId: string, elementId: string, patch: Partial<TextElement>) => void;
+  deleteTextElement: (pageId: string, elementId: string) => void;
+  enqueueManualGeneration: (
+    params: Partial<GenerationParams>,
+    options?: { title?: string; targetPageId?: string; targetPanelId?: string; provider?: ImageProviderId },
+  ) => Promise<void>;
+  cancelJob: (jobId: string) => Promise<void>;
+  retryJob: (jobId: string) => Promise<void>;
+  toggleFavoriteAsset: (assetId: string) => void;
+  deleteAsset: (assetId: string) => void;
+  uploadLocalAsset: (file: File) => Promise<void>;
+  applyExternalMutations: (
+    mutations: WorkspaceMutation[],
+    newJobs?: GenerationJob[],
+    newAssets?: GeneratedAsset[],
+  ) => void;
+  exportProjectJson: () => void;
+  importProjectJson: (jsonText: string) => void;
+  resetDemoProject: () => Promise<void>;
+  refreshServerState: () => Promise<void>;
+}
+
+const StudioContext = createContext<StudioContextValue | null>(null);
+
+export function StudioProvider({ children }: { children: React.ReactNode }) {
+  const [hydrated, setHydrated] = useState(false);
+  const [activeTab, setActiveTab] = useState<NavTab>('studio');
+  const [project, setProject] = useState<StudioProject>(STARTER_PROJECT);
+  const [activePageId, setActivePageId] = useState<string>(STARTER_PROJECT.pages[0].id);
+  const [assets, setAssets] = useState<GeneratedAsset[]>(STARTER_ASSETS);
+  const [jobs, setJobs] = useState<GenerationJob[]>([]);
+  const [messages, setMessages] = useState<DirectorMessage[]>(STARTER_MESSAGES);
+  const [isDirectorThinking, setIsDirectorThinking] = useState(false);
+  const [directorError, setDirectorError] = useState<string | null>(null);
+  const [directorDraftInput, setDirectorDraftInput] = useState('');
+  const [preferredLlm, setPreferredLlm] = useState<LlmProviderId>('auto');
+  const [preferredImageProvider, setPreferredImageProvider] = useState<ImageProviderId>('auto');
+  const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
+  const [catalog, setCatalog] = useState<SwarmCatalogState>({ models: [], loras: [], params: null });
+  const [mcpTools, setMcpTools] = useState<McpToolDefinition[]>([]);
+  const [mcpLogs, setMcpLogs] = useState<McpInvocationLog[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3200);
+  }, []);
+
+  // Hydrate from IndexedDB on mount
+  useEffect(() => {
+    let mounted = true;
+    loadPersistedState().then((saved) => {
+      if (!mounted) return;
+      if (saved && saved.project?.pages?.length) {
+        setProject(saved.project);
+        setActivePageId(
+          saved.project.pages.some((p) => p.id === saved.activePageId)
+            ? saved.activePageId
+            : saved.project.pages[0].id,
+        );
+        setAssets(saved.assets?.length ? saved.assets : STARTER_ASSETS);
+        setMessages(saved.messages?.length ? saved.messages : STARTER_MESSAGES);
+        if (saved.preferredLlm) setPreferredLlm(saved.preferredLlm);
+        if (saved.preferredImageProvider) setPreferredImageProvider(saved.preferredImageProvider);
+      }
+      setHydrated(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Persist to IndexedDB whenever core state changes
+  useEffect(() => {
+    if (!hydrated) return;
+    const timer = window.setTimeout(() => {
+      void savePersistedState({
+        project,
+        activePageId,
+        assets,
+        messages,
+        preferredLlm,
+        preferredImageProvider,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, project, activePageId, assets, messages, preferredLlm, preferredImageProvider]);
+
+  const mergeServerAssets = useCallback((incoming: GeneratedAsset[]) => {
+    if (!incoming.length) return;
+    setAssets((prev) => {
+      const existingIds = new Set(prev.map((a) => a.id));
+      const fresh = incoming.filter((a) => !existingIds.has(a.id));
+      return fresh.length ? [...fresh, ...prev] : prev;
+    });
+  }, []);
+
+  const refreshServerState = useCallback(async () => {
+    try {
+      const [statusRes, queueRes, catalogRes, toolsRes, logsRes] = await Promise.all([
+        fetch('/api/status'),
+        fetch('/api/queue'),
+        fetch('/api/swarm/catalog'),
+        fetch('/api/mcp/tools'),
+        fetch('/api/mcp/logs'),
+      ]);
+      if (statusRes.ok) {
+        setProviderStatus((await statusRes.json()) as ProviderStatus);
+      }
+      if (queueRes.ok) {
+        const qData = (await queueRes.json()) as { jobs: GenerationJob[]; assets: GeneratedAsset[] };
+        setJobs(qData.jobs ?? []);
+        mergeServerAssets(qData.assets ?? []);
+      }
+      if (catalogRes.ok) {
+        setCatalog((await catalogRes.json()) as SwarmCatalogState);
+      }
+      if (toolsRes.ok) {
+        const tData = (await toolsRes.json()) as { tools: McpToolDefinition[] };
+        setMcpTools(tData.tools ?? []);
+      }
+      if (logsRes.ok) {
+        const lData = (await logsRes.json()) as { logs: McpInvocationLog[] };
+        setMcpLogs(lData.logs ?? []);
+      }
+    } catch {
+      // Keep existing state on transient network hiccup
+    }
+  }, [mergeServerAssets]);
+
+  useEffect(() => {
+    void refreshServerState();
+  }, [refreshServerState]);
+
+  // Poll queue smoothly when any job is queued or running
+  const hasActiveJobs = jobs.some((j) => j.status === 'queued' || j.status === 'running');
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const interval = window.setInterval(async () => {
+      try {
+        const res = await fetch('/api/queue');
+        if (!res.ok) return;
+        const data = (await res.json()) as { jobs: GenerationJob[]; assets: GeneratedAsset[] };
+        setJobs(data.jobs ?? []);
+        mergeServerAssets(data.assets ?? []);
+      } catch {
+        // Ignore poll failure
+      }
+    }, 1500);
+    return () => window.clearInterval(interval);
+  }, [hasActiveJobs, mergeServerAssets]);
+
+  const activePage = useMemo(() => {
+    return project.pages.find((p) => p.id === activePageId) ?? project.pages[0];
+  }, [project.pages, activePageId]);
+
+  const assetsById = useMemo(() => {
+    const map = new Map<string, GeneratedAsset>();
+    for (const asset of assets) {
+      map.set(asset.id, asset);
+    }
+    return map;
+  }, [assets]);
+
+  const applyExternalMutations = useCallback(
+    (mutations: WorkspaceMutation[], newJobs?: GenerationJob[], newAssets?: GeneratedAsset[]) => {
+      if (newAssets?.length) {
+        mergeServerAssets(newAssets);
+      }
+      if (newJobs?.length) {
+        setJobs((prev) => {
+          const map = new Map(prev.map((j) => [j.id, j]));
+          for (const j of newJobs) map.set(j.id, j);
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+          );
+        });
+      }
+      if (!mutations.length) return;
+
+      let latestPageId: string | null = null;
+      setProject((prev) => {
+        const pages = [...prev.pages];
+        for (const m of mutations) {
+          if (m.type === 'upsert_page') {
+            const idx = pages.findIndex((p) => p.id === m.page.id);
+            if (idx >= 0) {
+              pages[idx] = m.page;
+            } else {
+              pages.push(m.page);
+            }
+            latestPageId = m.page.id;
+          } else if (m.type === 'assign_panel_asset') {
+            const idx = pages.findIndex((p) => p.id === m.pageId);
+            if (idx >= 0) {
+              const target = pages[idx];
+              pages[idx] = {
+                ...target,
+                panels: target.panels.map((panel) =>
+                  panel.id === m.panelId
+                    ? { ...panel, assetId: m.assetId, caption: m.caption ?? panel.caption }
+                    : panel,
+                ),
+              };
+              latestPageId = m.pageId;
+            }
+          } else if (m.type === 'add_text_element') {
+            const idx = pages.findIndex((p) => p.id === m.pageId);
+            if (idx >= 0) {
+              const target = pages[idx];
+              pages[idx] = {
+                ...target,
+                textElements: [...target.textElements, m.element],
+              };
+              latestPageId = m.pageId;
+            }
+          }
+        }
+        return {
+          ...prev,
+          pages: pages.map((p, i) => ({ ...p, pageNumber: i + 1 })),
+          updatedAt: new Date().toISOString(),
+        };
+      });
+      if (latestPageId) {
+        setActivePageId(latestPageId);
+      }
+    },
+    [mergeServerAssets],
+  );
+
+  const buildWorkspaceSnapshot = useCallback((): WorkspaceSnapshot => {
+    return {
+      projectTitle: project.title,
+      format: project.format,
+      activePageId: activePage.id,
+      pages: project.pages.map((p) => ({
+        id: p.id,
+        pageNumber: p.pageNumber,
+        title: p.title,
+        mode: p.mode,
+        templateId: p.templateId,
+        panels: p.panels.map((pan) => ({
+          id: pan.id,
+          label: pan.label,
+          assetId: pan.assetId,
+          caption: pan.caption,
+        })),
+        textElements: p.textElements.map((t) => ({
+          id: t.id,
+          kind: t.kind,
+          text: t.text,
+          speaker: t.speaker,
+        })),
+      })),
+      assets: assets.slice(0, 20).map((a) => ({
+        id: a.id,
+        title: a.title,
+        prompt: a.prompt.slice(0, 160),
+        model: a.params.model,
+        seed: a.params.seed,
+        loras: a.params.loras,
+      })),
+    };
+  }, [project, activePage.id, assets]);
+
+  const sendDirectorMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || isDirectorThinking) return;
+
+      const userMsg: DirectorMessage = {
+        id: `msg-${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+
+      const nextMessages = [...messages, userMsg];
+      setMessages(nextMessages);
+      setDirectorDraftInput('');
+      setDirectorError(null);
+      setIsDirectorThinking(true);
+
+      try {
+        const res = await fetch('/api/director/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
+            systemPrompt: project.systemPrompt,
+            workspace: buildWorkspaceSnapshot(),
+            preferredLlm,
+            preferredImageProvider,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || `Director request failed (${res.status}).`);
+        }
+
+        applyExternalMutations(data.mutations ?? [], data.createdJobs ?? [], data.createdAssets ?? []);
+
+        const assistantMsg: DirectorMessage = {
+          id: `msg-${Date.now()}-ai`,
+          role: 'assistant',
+          content: data.reply || 'Workspace updated.',
+          toolCalls: data.toolCalls ?? [],
+          createdAssetIds: (data.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
+          providerUsed: data.providerUsed,
+          timestamp: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+
+        // Refresh MCP logs in background
+        fetch('/api/mcp/logs')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((l) => {
+            if (l?.logs) setMcpLogs(l.logs);
+          })
+          .catch(() => {});
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to reach Art Director.';
+        setDirectorError(msg);
+      } finally {
+        setIsDirectorThinking(false);
+      }
+    },
+    [
+      isDirectorThinking,
+      messages,
+      project.systemPrompt,
+      buildWorkspaceSnapshot,
+      preferredLlm,
+      preferredImageProvider,
+      applyExternalMutations,
+    ],
+  );
+
+  const iteratePanelInDirector = useCallback(
+    (pageId: string, panel: PanelData) => {
+      const currentAsset = panel.assetId ? assetsById.get(panel.assetId) : undefined;
+      const lorasStr = currentAsset?.params.loras?.length
+        ? currentAsset.params.loras.map((l) => `${l.name} (${l.strength})`).join(', ')
+        : 'none';
+      const promptSeed = currentAsset
+        ? `Iterate on ${panel.label} (page_id: ${pageId}, panel_id: ${panel.id}). Current model: ${currentAsset.params.model}, LoRAs: ${lorasStr}, CFG ${currentAsset.params.cfgScale}, ${currentAsset.params.steps} steps, seed ${currentAsset.params.seed}. Keep visual continuity and refine the composition: `
+        : `Generate artwork for ${panel.label} (page_id: ${pageId}, panel_id: ${panel.id}) matching the visual style of "${project.title}": `;
+      setDirectorDraftInput(promptSeed);
+      setActiveTab('studio');
+      showToast(`Loaded ${panel.label} context into Art Director.`);
+    },
+    [assetsById, project.title, showToast],
+  );
+
+  const iterateAssetInDirector = useCallback(
+    (asset: GeneratedAsset) => {
+      const lorasStr = asset.params.loras.length
+        ? asset.params.loras.map((l) => `${l.name}:${l.strength}`).join(', ')
+        : 'none';
+      setDirectorDraftInput(
+        `Create an improved variation of "${asset.title}" (seed ${asset.params.seed}, model ${asset.params.model}, LoRAs: ${lorasStr}, CFG ${asset.params.cfgScale}, ${asset.params.steps} steps): `,
+      );
+      setActiveTab('studio');
+      showToast(`Prepared iteration prompt for "${asset.title}".`);
+    },
+    [showToast],
+  );
+
+  const updateProjectMeta = useCallback(
+    (patch: Partial<Pick<StudioProject, 'title' | 'subtitle' | 'systemPrompt' | 'defaultStylePrompt'>>) => {
+      setProject((prev) => ({ ...prev, ...patch, updatedAt: new Date().toISOString() }));
+    },
+    [],
+  );
+
+  const addPage = useCallback(
+    (mode: PageMode, templateId?: string) => {
+      const nextNum = project.pages.length + 1;
+      const id = `page-${Date.now().toString(36)}`;
+      const title = mode === 'comic' ? `Page ${nextNum} — Comic Grid` : `Page ${nextNum} — Storybook Spread`;
+      const page = createPageFromTemplate(id, nextNum, title, mode, templateId);
+      setProject((prev) => ({
+        ...prev,
+        pages: [...prev.pages, page],
+        updatedAt: new Date().toISOString(),
+      }));
+      setActivePageId(id);
+      showToast(`Added ${title}.`);
+    },
+    [project.pages.length, showToast],
+  );
+
+  const deletePage = useCallback(
+    (pageId: string) => {
+      if (project.pages.length <= 1) {
+        showToast('A project must contain at least one page.');
+        return;
+      }
+      setProject((prev) => {
+        const remaining = prev.pages
+          .filter((p) => p.id !== pageId)
+          .map((p, idx) => ({ ...p, pageNumber: idx + 1 }));
+        if (activePageId === pageId && remaining[0]) {
+          setActivePageId(remaining[0].id);
+        }
+        return { ...prev, pages: remaining, updatedAt: new Date().toISOString() };
+      });
+      showToast('Page removed.');
+    },
+    [project.pages.length, activePageId, showToast],
+  );
+
+  const updatePage = useCallback((pageId: string, updater: (page: PageData) => PageData) => {
+    setProject((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => (p.id === pageId ? updater(p) : p)),
+      updatedAt: new Date().toISOString(),
+    }));
+  }, []);
+
+  const applyPageTemplate = useCallback(
+    (pageId: string, mode: PageMode, templateId: string) => {
+      const tpl = getTemplateById(templateId, mode);
+      updatePage(pageId, (page) => ({
+        ...page,
+        mode: tpl.mode,
+        templateId: tpl.id,
+        gutterPx: tpl.mode === 'comic' ? 12 : 0,
+        backgroundColor: tpl.mode === 'comic' ? '#F6F3EC' : '#F4EFE6',
+        panels: tpl.buildPanels(page.panels),
+      }));
+      showToast(`Applied ${tpl.name} layout.`);
+    },
+    [updatePage, showToast],
+  );
+
+  const assignAssetToPanel = useCallback(
+    (pageId: string, panelId: string, assetId: string | undefined) => {
+      updatePage(pageId, (page) => ({
+        ...page,
+        panels: page.panels.map((p) =>
+          p.id === panelId
+            ? { ...p, assetId, imageTransform: { scale: 1, offsetX: 0, offsetY: 0 } }
+            : p,
+        ),
+      }));
+    },
+    [updatePage],
+  );
+
+  const updatePanel = useCallback(
+    (pageId: string, panelId: string, patch: Partial<PanelData>) => {
+      updatePage(pageId, (page) => ({
+        ...page,
+        panels: page.panels.map((p) => (p.id === panelId ? { ...p, ...patch } : p)),
+      }));
+    },
+    [updatePage],
+  );
+
+  const addTextElement = useCallback(
+    (pageId: string, element: TextElement) => {
+      updatePage(pageId, (page) => ({
+        ...page,
+        textElements: [...page.textElements, element],
+      }));
+    },
+    [updatePage],
+  );
+
+  const updateTextElement = useCallback(
+    (pageId: string, elementId: string, patch: Partial<TextElement>) => {
+      updatePage(pageId, (page) => ({
+        ...page,
+        textElements: page.textElements.map((t) => (t.id === elementId ? { ...t, ...patch } : t)),
+      }));
+    },
+    [updatePage],
+  );
+
+  const deleteTextElement = useCallback(
+    (pageId: string, elementId: string) => {
+      updatePage(pageId, (page) => ({
+        ...page,
+        textElements: page.textElements.filter((t) => t.id !== elementId),
+      }));
+    },
+    [updatePage],
+  );
+
+  const enqueueManualGeneration = useCallback(
+    async (
+      params: Partial<GenerationParams>,
+      options?: { title?: string; targetPageId?: string; targetPanelId?: string; provider?: ImageProviderId },
+    ) => {
+      const res = await fetch('/api/queue/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          params,
+          provider: options?.provider ?? preferredImageProvider,
+          title: options?.title,
+          targetPageId: options?.targetPageId,
+          targetPanelId: options?.targetPanelId,
+          wait: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to queue generation.');
+      }
+      if (data.job) {
+        setJobs((prev) => [data.job, ...prev.filter((j) => j.id !== data.job.id)]);
+      }
+      if (data.asset) {
+        mergeServerAssets([data.asset]);
+        if (options?.targetPageId && options?.targetPanelId) {
+          assignAssetToPanel(options.targetPageId, options.targetPanelId, data.asset.id);
+        }
+        showToast(`Generated "${data.asset.title}".`);
+      } else if (data.job?.error) {
+        showToast(data.job.error);
+      }
+    },
+    [preferredImageProvider, mergeServerAssets, assignAssetToPanel, showToast],
+  );
+
+  const cancelJob = useCallback(
+    async (jobId: string) => {
+      const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setJobs((prev) => prev.map((j) => (j.id === jobId ? data.job : j)));
+        showToast('Job cancelled.');
+      }
+    },
+    [showToast],
+  );
+
+  const retryJob = useCallback(
+    async (jobId: string) => {
+      const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setJobs((prev) => [data.job, ...prev]);
+        showToast('Re-queued generation job.');
+      }
+    },
+    [showToast],
+  );
+
+  const toggleFavoriteAsset = useCallback((assetId: string) => {
+    setAssets((prev) => prev.map((a) => (a.id === assetId ? { ...a, favorite: !a.favorite } : a)));
+  }, []);
+
+  const deleteAsset = useCallback(
+    (assetId: string) => {
+      setAssets((prev) => prev.filter((a) => a.id !== assetId));
+      setProject((prev) => ({
+        ...prev,
+        pages: prev.pages.map((page) => ({
+          ...page,
+          panels: page.panels.map((p) => (p.assetId === assetId ? { ...p, assetId: undefined } : p)),
+        })),
+      }));
+      showToast('Asset deleted from library.');
+    },
+    [showToast],
+  );
+
+  const uploadLocalAsset = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith('image/')) {
+        showToast('Please select an image file (PNG, JPEG, WebP).');
+        return;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const asset: GeneratedAsset = {
+        id: `asset-upload-${Date.now().toString(36)}`,
+        title: file.name.replace(/\.[^.]+$/, ''),
+        dataUrl,
+        prompt: `Imported artwork (${file.name})`,
+        params: {
+          prompt: `Imported artwork (${file.name})`,
+          negativePrompt: '',
+          model: 'Local Import',
+          loras: [],
+          cfgScale: 6.5,
+          steps: 24,
+          sampler: 'euler',
+          scheduler: 'normal',
+          width: 1024,
+          height: 1024,
+          seed: 0,
+        },
+        provider: 'starter',
+        favorite: false,
+        tags: ['imported'],
+        createdAt: new Date().toISOString(),
+      };
+      setAssets((prev) => [asset, ...prev]);
+      showToast(`Imported "${asset.title}".`);
+    },
+    [showToast],
+  );
+
+  const exportProjectJson = useCallback(() => {
+    const payload = JSON.stringify({ project, assets, exportedAt: new Date().toISOString() }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'inkframe'}-project.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Exported project JSON bundle.');
+  }, [project, assets, showToast]);
+
+  const importProjectJson = useCallback(
+    (jsonText: string) => {
+      try {
+        const parsed = JSON.parse(jsonText) as { project?: StudioProject; assets?: GeneratedAsset[] };
+        if (!parsed.project?.pages?.length) {
+          throw new Error('JSON file does not contain a valid Inkframe project.');
+        }
+        setProject(parsed.project);
+        setActivePageId(parsed.project.pages[0].id);
+        if (Array.isArray(parsed.assets)) {
+          setAssets(parsed.assets);
+        }
+        showToast(`Loaded "${parsed.project.title}".`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Invalid project JSON.');
+      }
+    },
+    [showToast],
+  );
+
+  const resetDemoProject = useCallback(async () => {
+    await clearPersistedState();
+    setProject(STARTER_PROJECT);
+    setActivePageId(STARTER_PROJECT.pages[0].id);
+    setAssets(STARTER_ASSETS);
+    setMessages(STARTER_MESSAGES);
+    showToast('Restored starter comic & storybook project.');
+  }, [showToast]);
+
+  const value: StudioContextValue = {
+    activeTab,
+    setActiveTab,
+    project,
+    activePageId,
+    activePage,
+    setActivePageId,
+    assets,
+    assetsById,
+    jobs,
+    messages,
+    isDirectorThinking,
+    directorError,
+    directorDraftInput,
+    setDirectorDraftInput,
+    preferredLlm,
+    setPreferredLlm,
+    preferredImageProvider,
+    setPreferredImageProvider,
+    providerStatus,
+    catalog,
+    mcpTools,
+    mcpLogs,
+    toastMessage,
+    showToast,
+    sendDirectorMessage,
+    iteratePanelInDirector,
+    iterateAssetInDirector,
+    updateProjectMeta,
+    addPage,
+    deletePage,
+    updatePage,
+    applyPageTemplate,
+    assignAssetToPanel,
+    updatePanel,
+    addTextElement,
+    updateTextElement,
+    deleteTextElement,
+    enqueueManualGeneration,
+    cancelJob,
+    retryJob,
+    toggleFavoriteAsset,
+    deleteAsset,
+    uploadLocalAsset,
+    applyExternalMutations,
+    exportProjectJson,
+    importProjectJson,
+    resetDemoProject,
+    refreshServerState,
+  };
+
+  return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
+}
+
+export function useStudio(): StudioContextValue {
+  const ctx = useContext(StudioContext);
+  if (!ctx) throw new Error('useStudio must be used inside StudioProvider.');
+  return ctx;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Inkframe",
+  "description": "LLM-first AI comic and storybook creator studio with SwarmUI MCP integration, OpenAI and Gemini support, interactive panel layouts, and generation queue management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

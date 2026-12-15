@@ -1,0 +1,356 @@
+import { FunctionDeclaration, GoogleGenAI, Type, type Content, type Part } from '@google/genai';
+import crypto from 'node:crypto';
+import type {
+  GeneratedAsset,
+  GenerationJob,
+  ImageProviderId,
+  LlmProviderId,
+  ToolCallTrace,
+  WorkspaceMutation,
+  WorkspaceSnapshot,
+} from '../shared/types.ts';
+import { executeMcpTool, MCP_TOOLS, type ToolExecutionContext } from './mcpServer.ts';
+
+export const DEFAULT_DIRECTOR_SYSTEM_PROMPT = `You are the Art Director & Storyboard Architect inside Inkframe, an LLM-first comic book and illustrated storybook studio powered by SwarmUI MCP tooling.
+
+Your job is to collaborate conversationally with the creator and actively use your MCP tools to:
+1. Discover & select models and LoRAs: Use swarm_list_models, swarm_list_loras, and swarm_get_t2i_params before generating images so your checkpoint, LoRA names, trigger words, samplers, and schedulers match the catalog.
+2. Direct consistent visual storytelling: Maintain character appearance, lighting palette, and linework across panels by reusing coherent style descriptions, matching LoRAs with deliberate weights (e.g. 0.65–0.85), appropriate CFG scale (3.0–4.5 for Flux, 6.0–8.0 for SDXL), steps (20–32), and fixed or closely linked seeds when iterating on a panel.
+3. Build real pages on the canvas: Use studio_create_or_update_page to create comic panel grids (comic-establishing-3, comic-classic-2x2, comic-action-3row, comic-manga-dynamic, comic-hero-splash) or illustrated storybook spreads (storybook-facing-spread, storybook-full-bleed, storybook-chapter-opener).
+4. Generate and place panel artwork: Call swarm_generate_image (passing target_page_id and target_panel_id to place artwork immediately, or follow up with studio_assign_asset_to_panel).
+5. Letter comics & compose storybook prose: Use studio_add_text_element to add punchy speech bubbles, thought bubbles, shouts, comic captions, or lyrical storybook prose blocks positioned cleanly over each panel.
+
+Operational rules:
+- When the user asks to create a scene, page, comic strip, storybook spread, or iterate on an existing panel, take action immediately using your tools rather than only describing what you would do.
+- Keep responses concise, collaborative, and focused on creative intent and the exact parameters you selected (model, LoRAs & weights, CFG, steps, sampler/scheduler, seed).
+- If an image generation tool returns a provider error (for instance, SwarmUI or OpenAI is not configured yet), explain the exact error clearly and suggest switching to Storyboard Draft mode or configuring the server Secret.`;
+
+function createGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new Error('GEMINI_API_KEY is not configured in server Secrets.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function toGeminiSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const typeMap: Record<string, Type> = {
+    object: Type.OBJECT,
+    string: Type.STRING,
+    number: Type.NUMBER,
+    integer: Type.INTEGER,
+    boolean: Type.BOOLEAN,
+    array: Type.ARRAY,
+  };
+  const out: Record<string, unknown> = {};
+  if (typeof schema.type === 'string' && typeMap[schema.type]) {
+    out.type = typeMap[schema.type];
+  }
+  if (typeof schema.description === 'string') {
+    out.description = schema.description;
+  }
+  if (Array.isArray(schema.enum)) {
+    out.enum = schema.enum;
+  }
+  if (schema.properties && typeof schema.properties === 'object') {
+    const props: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(schema.properties as Record<string, Record<string, unknown>>)) {
+      props[key] = toGeminiSchema(val);
+    }
+    out.properties = props;
+  }
+  if (schema.items && typeof schema.items === 'object') {
+    out.items = toGeminiSchema(schema.items as Record<string, unknown>);
+  }
+  if (Array.isArray(schema.required)) {
+    out.required = schema.required;
+  }
+  return out;
+}
+
+function getGeminiFunctionDeclarations(): FunctionDeclaration[] {
+  return MCP_TOOLS.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: toGeminiSchema(tool.inputSchema) as unknown as FunctionDeclaration['parameters'],
+  }));
+}
+
+function getOpenAiTools() {
+  return MCP_TOOLS.map((tool) => ({
+    type: 'function' as const,
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.inputSchema,
+    },
+  }));
+}
+
+function buildSystemInstruction(customSystemPrompt: string | undefined, snapshot?: WorkspaceSnapshot): string {
+  const base = customSystemPrompt?.trim() || DEFAULT_DIRECTOR_SYSTEM_PROMPT;
+  if (!snapshot) return base;
+  return `${base}
+
+CURRENT INKFRAME WORKSPACE STATE (JSON):
+${JSON.stringify(snapshot, null, 2)}`;
+}
+
+function getOpenAiBaseUrl(): string {
+  const raw = process.env.OPENAI_BASE_URL?.trim();
+  if (!raw) return 'https://api.openai.com/v1';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return 'https://api.openai.com/v1';
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return 'https://api.openai.com/v1';
+  }
+}
+
+export interface DirectorTurnRequest {
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  systemPrompt?: string;
+  workspace?: WorkspaceSnapshot;
+  preferredLlm?: LlmProviderId;
+  preferredImageProvider?: ImageProviderId;
+}
+
+export interface DirectorTurnResult {
+  reply: string;
+  toolCalls: ToolCallTrace[];
+  mutations: WorkspaceMutation[];
+  createdJobs: GenerationJob[];
+  createdAssets: GeneratedAsset[];
+  providerUsed: string;
+}
+
+async function runOpenAiLoop(
+  req: DirectorTurnRequest,
+  ctx: ToolExecutionContext,
+  toolTraces: ToolCallTrace[],
+): Promise<{ reply: string; providerUsed: string }> {
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('OPENAI_API_KEY is not configured in server Secrets.');
+  }
+  const model = process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+  const baseUrl = getOpenAiBaseUrl();
+
+  const chatMessages: Array<Record<string, unknown>> = [
+    { role: 'system', content: buildSystemInstruction(req.systemPrompt, req.workspace) },
+    ...req.messages.slice(-14).map((m) => ({ role: m.role, content: m.content })),
+  ];
+
+  const tools = getOpenAiTools();
+
+  for (let step = 0; step < 8; step++) {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: chatMessages,
+        tools,
+        tool_choice: 'auto',
+      }),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw new Error(`OpenAI Chat API error (${response.status}): ${errText.slice(0, 240)}`);
+    }
+
+    const json = (await response.json()) as {
+      choices?: Array<{
+        message?: {
+          role: string;
+          content?: string | null;
+          tool_calls?: Array<{
+            id: string;
+            type: 'function';
+            function: { name: string; arguments: string };
+          }>;
+        };
+      }>;
+    };
+
+    const msg = json.choices?.[0]?.message;
+    if (!msg) {
+      throw new Error('OpenAI Chat API returned an empty response.');
+    }
+
+    const calls = msg.tool_calls ?? [];
+    if (calls.length === 0) {
+      return {
+        reply: msg.content?.trim() || 'Updated the studio workspace.',
+        providerUsed: `OpenAI (${model})`,
+      };
+    }
+
+    chatMessages.push({
+      role: 'assistant',
+      content: msg.content ?? '',
+      tool_calls: calls,
+    });
+
+    for (const tc of calls) {
+      let parsedArgs: Record<string, unknown> = {};
+      try {
+        parsedArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>;
+      } catch {
+        parsedArgs = {};
+      }
+      const outcome = await executeMcpTool(tc.function.name, parsedArgs, ctx);
+      toolTraces.push({
+        id: tc.id || `tc-${crypto.randomUUID().slice(0, 8)}`,
+        name: tc.function.name,
+        args: parsedArgs,
+        status: outcome.status,
+        summary: outcome.summary,
+        durationMs: outcome.durationMs,
+      });
+      chatMessages.push({
+        role: 'tool',
+        tool_call_id: tc.id,
+        content: JSON.stringify(outcome.result),
+      });
+    }
+  }
+
+  return {
+    reply: 'Completed the requested storyboard and generation tool steps. Inspect the updated canvas and queue to continue iterating.',
+    providerUsed: `OpenAI (${model})`,
+  };
+}
+
+async function runGeminiLoop(
+  req: DirectorTurnRequest,
+  ctx: ToolExecutionContext,
+  toolTraces: ToolCallTrace[],
+): Promise<{ reply: string; providerUsed: string }> {
+  const ai = createGeminiClient();
+  const model = 'gemini-4-hydrogen';
+  const systemInstruction = buildSystemInstruction(req.systemPrompt, req.workspace);
+  const declarations = getGeminiFunctionDeclarations();
+
+  const contents: Content[] = req.messages.slice(-14).map((m) => ({
+    role: m.role === 'assistant' ? 'model' : 'user',
+    parts: [{ text: m.content }],
+  }));
+
+  for (let step = 0; step < 8; step++) {
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        systemInstruction,
+        tools: [{ functionDeclarations: declarations }],
+      },
+    });
+
+    const candidateContent = response.candidates?.[0]?.content;
+    const functionCalls = response.functionCalls ?? [];
+
+    if (functionCalls.length === 0) {
+      return {
+        reply: response.text?.trim() || 'Updated the studio workspace.',
+        providerUsed: 'Gemini (gemini-4-hydrogen)',
+      };
+    }
+
+    if (candidateContent) {
+      contents.push(candidateContent);
+    }
+
+    const responseParts: Part[] = [];
+    for (const fc of functionCalls) {
+      const toolName = fc.name ?? '';
+      const args = (fc.args ?? {}) as Record<string, unknown>;
+      const outcome = await executeMcpTool(toolName, args, ctx);
+      toolTraces.push({
+        id: fc.id || `tc-${crypto.randomUUID().slice(0, 8)}`,
+        name: toolName,
+        args,
+        status: outcome.status,
+        summary: outcome.summary,
+        durationMs: outcome.durationMs,
+      });
+      responseParts.push({
+        functionResponse: {
+          id: fc.id,
+          name: toolName,
+          response: { result: outcome.result },
+        },
+      });
+    }
+
+    contents.push({
+      role: 'user',
+      parts: responseParts,
+    });
+  }
+
+  return {
+    reply: 'Completed all storyboard and generation tool calls. Check the Page Canvas and Queue to review or refine any panel.',
+    providerUsed: 'Gemini (gemini-4-hydrogen)',
+  };
+}
+
+export async function runDirectorTurn(req: DirectorTurnRequest): Promise<DirectorTurnResult> {
+  if (!Array.isArray(req.messages) || req.messages.length === 0) {
+    throw new Error('At least one user message is required.');
+  }
+
+  const nextPageNumber = (req.workspace?.pages?.length ?? 0) + 1;
+  const ctx: ToolExecutionContext = {
+    source: 'director',
+    preferredImageProvider: req.preferredImageProvider,
+    nextPageNumber,
+    mutations: [],
+    createdJobs: [],
+    createdAssets: [],
+  };
+  const toolTraces: ToolCallTrace[] = [];
+
+  const preferred = req.preferredLlm ?? 'auto';
+  const hasOpenAi = Boolean(process.env.OPENAI_API_KEY?.trim());
+  const hasGemini = Boolean(
+    process.env.GEMINI_API_KEY?.trim() && process.env.GEMINI_API_KEY.trim() !== 'MY_GEMINI_API_KEY',
+  );
+
+  let chosen: 'openai' | 'gemini';
+  if (preferred === 'openai') {
+    chosen = 'openai';
+  } else if (preferred === 'gemini') {
+    chosen = 'gemini';
+  } else {
+    chosen = hasOpenAi ? 'openai' : hasGemini ? 'gemini' : 'openai';
+  }
+
+  const outcome =
+    chosen === 'openai'
+      ? await runOpenAiLoop(req, ctx, toolTraces)
+      : await runGeminiLoop(req, ctx, toolTraces);
+
+  return {
+    reply: outcome.reply,
+    toolCalls: toolTraces,
+    mutations: ctx.mutations,
+    createdJobs: ctx.createdJobs,
+    createdAssets: ctx.createdAssets,
+    providerUsed: outcome.providerUsed,
+  };
+}
