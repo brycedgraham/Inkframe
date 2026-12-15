@@ -64,6 +64,11 @@ db.exec(`
   );
 `);
 
+const workflowColumns = db.prepare('PRAGMA table_info(workflows)').all() as { name: string }[];
+if (!workflowColumns.some((c) => c.name === 'mode')) {
+  db.exec('ALTER TABLE workflows ADD COLUMN mode TEXT');
+}
+
 function tx(fn: () => void): void {
   db.exec('BEGIN');
   try {
@@ -88,10 +93,10 @@ const upProject = db.prepare(
 );
 const delWorkflows = db.prepare('DELETE FROM workflows');
 const upWorkflow = db.prepare(
-  'INSERT INTO workflows (id, name, architecture, description, base_config, subflows, sort) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+  'INSERT INTO workflows (id, name, architecture, description, base_config, subflows, sort, mode) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
     'ON CONFLICT(id) DO UPDATE SET name = excluded.name, architecture = excluded.architecture, ' +
-    'description = excluded.description, base_config = excluded.base_config, subflows = excluded.subflows, sort = excluded.sort',
+    'description = excluded.description, base_config = excluded.base_config, subflows = excluded.subflows, sort = excluded.sort, mode = excluded.mode',
 );
 const upAsset = db.prepare(
   'INSERT INTO assets (id, job_id, title, path, mime, prompt, params, provider, favorite, tags, created_at) ' +
@@ -159,6 +164,7 @@ export function getState(): ServerState {
     name: r.name as string,
     architecture: r.architecture as string,
     description: r.description as string,
+    mode: (r.mode as WorkflowPreset['mode']) ?? undefined,
     baseConfig: JSON.parse(r.base_config as string),
     subflows: JSON.parse(r.subflows as string),
   })) as WorkflowPreset[];
@@ -220,6 +226,7 @@ function writeWorkflows(
       JSON.stringify(w.baseConfig),
       JSON.stringify(w.subflows),
       i,
+      w.mode ?? null,
     ),
   );
   if (activeWorkflowId) upSetting.run('activeWorkflowId', activeWorkflowId);

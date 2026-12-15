@@ -16,11 +16,18 @@ export interface GenerationParams {
   steps: number;
   sampler: string;
   scheduler: string;
-  width: number;
-  height: number;
+  /** Omitted for edit/init jobs so the SwarmUI client can inherit source dimensions. */
+  width?: number;
+  height?: number;
   seed: number;
   provider?: ImageProviderId;
-  referenceAssetId?: string;
+  /** Defaults to 'generate' when unset. */
+  mode?: 'generate' | 'edit';
+  /** Ordered reference images for instruction-based editing (max 4; index 0 = primary). */
+  referenceAssetIds?: string[];
+  /** Existing asset used as the img2img init image. */
+  initAssetId?: string;
+  initImageCreativity?: number;
   shotType?: string;
 }
 
@@ -182,6 +189,8 @@ export interface WorkflowPreset {
   name: string;
   architecture: string;
   description: string;
+  /** 'edit' presets drive instruction-based editing via swarm_edit_image. */
+  mode?: 'generate' | 'edit';
   baseConfig: WorkflowBaseConfig;
   subflows: WorkflowSubflow[];
 }

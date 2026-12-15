@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import sharp from 'sharp';
 import type { GenerationParams, SwarmModelItem, SwarmT2IParamsInfo } from '../shared/types.ts';
+import { getAssetFile } from './studioStore.ts';
 
 const REFERENCE_MODELS: SwarmModelItem[] = [
   {
@@ -130,6 +133,21 @@ const REFERENCE_PARAMS: SwarmT2IParamsInfo = {
     { label: 'Storybook Spread 3:2', width: 1216, height: 832 },
   ],
 };
+
+const DEFAULT_GENERATE_TIMEOUT_MS = 300_000;
+
+function getGenerateTimeoutMs(): number {
+  const raw = Number(process.env.SWARMUI_GEN_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_GENERATE_TIMEOUT_MS;
+}
+
+function roundToMultiple(value: number, multiple: number): number {
+  return Math.max(multiple, Math.round(value / multiple) * multiple);
+}
+
+function assetDataUrl(absPath: string, mime: string): string {
+  return `data:${mime};base64,${fs.readFileSync(absPath).toString('base64')}`;
+}
 
 function getValidatedSwarmBaseUrl(): string | null {
   const raw = process.env.SWARMUI_BASE_URL?.trim();
@@ -351,6 +369,24 @@ export class SwarmUIClient {
     }
   }
 
+  /** True when the live SwarmUI backend exposes the given T2I parameter id. */
+  public async hasT2IParam(paramId: string): Promise<boolean> {
+    try {
+      const { sessionId } = await this.ensureSession();
+      const data = await this.postJson<{ list?: Array<{ id?: string }> }>(
+        'ListT2IParams',
+        { session_id: sessionId },
+        8000,
+      );
+      const needle = paramId.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return (data.list ?? []).some(
+        (p) => (p.id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') === needle,
+      );
+    } catch {
+      return false;
+    }
+  }
+
   public async generateText2Image(params: GenerationParams): Promise<{ dataUrl: string; seedUsed: number }> {
     const baseUrl = getValidatedSwarmBaseUrl();
     if (!baseUrl) {
@@ -368,10 +404,7 @@ export class SwarmUIClient {
       session_id: sessionId,
       images: 1,
       prompt: params.prompt,
-      negativeprompt: params.negativePrompt || '',
       model: params.model,
-      width: params.width,
-      height: params.height,
       steps: params.steps,
       cfgscale: params.cfgScale,
       sampler: params.sampler,
@@ -379,6 +412,59 @@ export class SwarmUIClient {
       seed,
       donotsave: false,
     };
+
+    // CFG-1.0 guidance-distilled models ignore the negative branch; omit it unless actually requested.
+    if (params.cfgScale > 1.0 || params.negativePrompt) {
+      payload.negativeprompt = params.negativePrompt;
+    }
+
+    let width = params.width;
+    let height = params.height;
+
+    const referenceAssetIds = params.referenceAssetIds ?? [];
+    if (referenceAssetIds.length > 0) {
+      const promptimages: string[] = [];
+      let primaryFile: { absPath: string; mime: string } | null = null;
+      for (const id of referenceAssetIds) {
+        const file = getAssetFile(id);
+        if (!file) {
+          throw new Error(`Reference asset "${id}" is no longer present in the studio library.`);
+        }
+        promptimages.push(assetDataUrl(file.absPath, file.mime));
+        primaryFile ??= file;
+      }
+      payload.promptimages = promptimages;
+
+      // Editing models follow the primary reference's composition: inherit its size when unset.
+      if (width == null || height == null) {
+        const meta = await sharp((primaryFile ?? getAssetFile(referenceAssetIds[0])!).absPath).metadata();
+        width ??= roundToMultiple(meta.width ?? 1024, 32);
+        height ??= roundToMultiple(meta.height ?? 768, 32);
+      }
+
+      if (await this.hasT2IParam('smartimagepromptresizing')) {
+        payload.smartimagepromptresizing = true;
+      }
+    }
+
+    if (params.initAssetId) {
+      const file = getAssetFile(params.initAssetId);
+      if (!file) {
+        throw new Error(`Init image asset "${params.initAssetId}" is no longer present in the studio library.`);
+      }
+      payload.initimage = assetDataUrl(file.absPath, file.mime);
+      // A <segment> prompt should repaint only the masked region: creativity 0 freezes the base.
+      payload.initimagecreativity =
+        params.initImageCreativity ?? (/<segment/i.test(params.prompt) ? 0 : 0.6);
+      if (width == null || height == null) {
+        const meta = await sharp(file.absPath).metadata();
+        width ??= roundToMultiple(meta.width ?? 1024, 32);
+        height ??= roundToMultiple(meta.height ?? 768, 32);
+      }
+    }
+
+    if (width != null) payload.width = width;
+    if (height != null) payload.height = height;
 
     if (loras.length > 0) {
       payload.loras = loras;
@@ -388,7 +474,7 @@ export class SwarmUIClient {
     const data = await this.postJson<{ images?: string[]; error?: string }>(
       'GenerateText2Image',
       payload,
-      120000,
+      getGenerateTimeoutMs(),
     );
 
     if (data.error) {

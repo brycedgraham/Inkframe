@@ -1,5 +1,6 @@
 import type {
   GenerationParams,
+  SwarmModelItem,
   WorkflowBaseConfig,
   WorkflowPreset,
   WorkflowSubflow,
@@ -93,7 +94,130 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       },
     ],
   },
+  {
+    id: 'wf-edit-qwen-base',
+    name: 'Qwen-Image Edit (Base)',
+    architecture: 'Qwen-Image Edit',
+    mode: 'edit',
+    description:
+      'Instruction-based editing on the Qwen-Image 2.1 base checkpoint: describe what to change and what to keep in plain language (CFG 1.0, 20 steps, Euler/Simple). Reference images come from promptimages, not tags.',
+    baseConfig: {
+      model: 'Qwen/Qwen-Image-Edit-2511.safetensors',
+      negativePrompt: '',
+      cfgScale: 1.0,
+      steps: 20,
+      sampler: 'euler',
+      scheduler: 'simple',
+      width: 1024,
+      height: 1024,
+    },
+    subflows: [
+      {
+        id: 'sf-edit-qwen-base',
+        name: 'Instruction Edit Pass',
+        description:
+          'Plain-language edit instructions with the primary reference at index 0; optional editor LoRAs attach here.',
+        loras: [],
+      },
+    ],
+  },
+  {
+    id: 'wf-edit-qwen-turbo',
+    name: 'Qwen-Image Edit (Turbo)',
+    architecture: 'Qwen-Image Edit Turbo',
+    mode: 'edit',
+    description:
+      'Guidance-distilled fast lane of the Qwen-Image 2.1 editor for quick iteration on panel fixes (CFG 1.0, 8 steps, Euler/Simple).',
+    baseConfig: {
+      model: 'Qwen/Qwen-Image-Edit-2511-Turbo.safetensors',
+      negativePrompt: '',
+      cfgScale: 1.0,
+      steps: 8,
+      sampler: 'euler',
+      scheduler: 'simple',
+      width: 1024,
+      height: 1024,
+    },
+    subflows: [
+      {
+        id: 'sf-edit-qwen-turbo',
+        name: 'Rapid Edit Pass',
+        description: '8-step distilled editing for fast draft revisions of an existing asset.',
+        loras: [],
+      },
+    ],
+  },
+  {
+    id: 'wf-edit-minimax-h3',
+    name: 'MiniMax H3 Image Edit',
+    architecture: 'MiniMax H3 Image',
+    mode: 'edit',
+    description:
+      'MiniMax-H3-Image instruction editing preset (CFG 1.0, 6 steps, Euler/Simple) for natural-language restyle and compositing passes.',
+    baseConfig: {
+      model: 'MiniMax/MiniMax-H3-Image.safetensors',
+      negativePrompt: '',
+      cfgScale: 1.0,
+      steps: 6,
+      sampler: 'euler',
+      scheduler: 'simple',
+      width: 1024,
+      height: 1024,
+    },
+    subflows: [
+      {
+        id: 'sf-edit-minimax-h3',
+        name: 'Instruction Edit Pass',
+        description: 'Natural-language edit and multi-reference compositing instructions.',
+        loras: [],
+      },
+    ],
+  },
 ];
+
+const MODEL_MATCH_STOPWORDS: Record<string, true> = {
+  image: true, images: true, edit: true, editing: true, editor: true, base: true,
+  checkpoint: true, safetensors: true, fp8: true, int8: true, nf4: true,
+  official: true, comfy: true, diffusion: true, stable: true, model: true,
+  v1: true, v2: true, v3: true, sdxl: true, mmdit: true, mm: true, dit: true,
+};
+
+/**
+ * Resolve a preset's intended checkpoint against the live SwarmUI catalog so
+ * exact filenames stay configurable without hardcoding them. The first
+ * discriminative token (brand, e.g. 'qwen' or 'minimax') must match; remaining
+ * tokens and an 'edit' hit score candidates. Returns null when nothing matches.
+ */
+export function matchModelFromCatalog(
+  desiredModel: string,
+  architecture: string,
+  models: SwarmModelItem[],
+): string | null {
+  const tokens = [...new Set(
+    `${desiredModel} ${architecture}`
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2 && !MODEL_MATCH_STOPWORDS[t]),
+  )];
+  if (!tokens.length) return null;
+  const brand = tokens[0];
+  const wantsEdit = desiredModel.toLowerCase().includes('edit') || architecture.toLowerCase().includes('edit');
+
+  let bestName: string | null = null;
+  let bestScore = -1;
+  for (const m of models) {
+    const hay = `${m.name} ${m.title} ${m.architecture}`.toLowerCase();
+    if (!hay.includes(brand)) continue;
+    let score = 0;
+    for (const t of tokens) if (hay.includes(t)) score += 1;
+    if (wantsEdit && hay.includes('edit')) score += 2;
+    if (score > bestScore) {
+      bestScore = score;
+      bestName = m.name;
+    }
+  }
+  return bestName;
+}
 
 export interface ResolvedWorkflowConfig extends WorkflowBaseConfig {
   loras: Array<{ name: string; strength: number }>;

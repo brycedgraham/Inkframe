@@ -6,6 +6,7 @@ import type {
   ImageProviderId,
 } from '../shared/types.ts';
 import { resolveImageProvider, runImageGeneration } from './imageProviders.ts';
+import { getAssetFile } from './studioStore.ts';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -26,6 +27,30 @@ export function sanitizeGenerationParams(input: Partial<GenerationParams>): Gene
         }))
     : [];
 
+  const mode = input.mode === 'edit' ? 'edit' : undefined;
+  const referenceAssetIds = Array.isArray(input.referenceAssetIds)
+    ? input.referenceAssetIds.map((id) => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)
+    : [];
+  if (referenceAssetIds.length > 4) {
+    throw new Error(`At most 4 reference images are supported per edit job (got ${referenceAssetIds.length}).`);
+  }
+  for (const id of referenceAssetIds) {
+    if (!getAssetFile(id)) {
+      throw new Error(
+        `Unknown reference asset id "${id}". Pass asset IDs returned by swarm_generate_image or listed in the studio library.`,
+      );
+    }
+  }
+  const initAssetId =
+    typeof input.initAssetId === 'string' && input.initAssetId.trim() ? input.initAssetId.trim() : undefined;
+  if (initAssetId && !getAssetFile(initAssetId)) {
+    throw new Error(
+      `Unknown init image asset id "${initAssetId}". Pass an asset ID returned by swarm_generate_image.`,
+    );
+  }
+  // Edit/init jobs inherit source dimensions when width/height are omitted, so leave them unset here.
+  const deriveSizeFromSource = mode === 'edit' || referenceAssetIds.length > 0 || initAssetId !== undefined;
+
   return {
     prompt,
     negativePrompt: typeof input.negativePrompt === 'string' ? input.negativePrompt.trim() : '',
@@ -41,13 +66,22 @@ export function sanitizeGenerationParams(input: Partial<GenerationParams>): Gene
       typeof input.scheduler === 'string' && input.scheduler.trim() ? input.scheduler.trim() : 'normal',
     width: Number.isFinite(Number(input.width))
       ? Math.round(clamp(Number(input.width), 256, 2048) / 64) * 64
-      : 1024,
+      : deriveSizeFromSource
+        ? undefined
+        : 1024,
     height: Number.isFinite(Number(input.height))
       ? Math.round(clamp(Number(input.height), 256, 2048) / 64) * 64
-      : 768,
+      : deriveSizeFromSource
+        ? undefined
+        : 768,
     seed: Number.isFinite(Number(input.seed)) ? Math.floor(Number(input.seed)) : -1,
     provider: input.provider,
-    referenceAssetId: input.referenceAssetId,
+    mode,
+    referenceAssetIds: referenceAssetIds.length > 0 ? referenceAssetIds : undefined,
+    initAssetId,
+    initImageCreativity: Number.isFinite(Number(input.initImageCreativity))
+      ? clamp(Number(input.initImageCreativity), 0, 1)
+      : undefined,
     shotType: input.shotType,
   };
 }
@@ -183,6 +217,7 @@ export class QueueManager {
           favorite: false,
           tags: [
             next.provider === 'storyboard_draft' ? 'storyboard-draft' : next.provider,
+            ...(next.params.mode === 'edit' ? ['edit'] : []),
             next.params.model.split('/').pop() || next.params.model,
             ...next.params.loras.map((l) => l.name.split('/').pop() || l.name),
           ],

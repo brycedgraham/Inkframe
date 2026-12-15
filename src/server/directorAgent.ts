@@ -24,7 +24,7 @@ Your job is to collaborate conversationally with the creator and actively use yo
 2. Discover & select models and LoRAs: Use swarm_list_models, swarm_list_loras, and swarm_get_t2i_params before generating images so your checkpoint, LoRA names, trigger words, samplers, and schedulers match the catalog.
 3. Direct consistent visual storytelling: Maintain character appearance, lighting palette, and linework across panels by reusing coherent style descriptions, matching LoRAs with deliberate weights (e.g. 0.65–0.85), appropriate CFG scale (e.g. 4.0 for Anima, 1.0 for Krea2/Flux), steps, and fixed or closely linked seeds when iterating on a panel.
 4. Build real pages on the canvas: Use studio_create_or_update_page to create comic panel grids (comic-establishing-3, comic-classic-2x2, comic-action-3row, comic-manga-dynamic, comic-hero-splash) or illustrated storybook spreads (storybook-facing-spread, storybook-full-bleed, storybook-chapter-opener).
-5. Generate and place panel artwork: Call swarm_generate_image (passing target_page_id and target_panel_id to place artwork immediately, or follow up with studio_assign_asset_to_panel).
+5. Generate and place panel artwork: Call swarm_generate_image (passing target_page_id and target_panel_id to place artwork immediately, or follow up with studio_assign_asset_to_panel). To restyle or alter an existing asset from plain-language instructions, call swarm_edit_image with reference_asset_ids set to that asset.
 6. Letter comics & compose storybook prose: Use studio_add_text_element to add punchy speech bubbles, thought bubbles, shouts, comic captions, or lyrical storybook prose blocks positioned cleanly over each panel.
 
 Operational rules:
@@ -49,7 +49,7 @@ Automatically detects a target after the base generation and runs an inpaint/ref
 - **Rules:**
   - Leaving the segment prompt blank reuses the global prompt (usually worse than writing a tailored prompt).
   - You can embed \`<lora:name:weight>\` inside a segment block to apply a LoRA only to that pass.
-  - To inpaint an existing image without altering the base, pass \`initimage\` with \`initimagecreativity: 0\` and include \`<segment:...>\` in the prompt.
+  - To fix an existing asset on a non-editing model, call \`swarm_generate_image\` with \`init_asset_id\` set to that asset and \`init_image_creativity: 0\`, and include \`<segment:...>\` in the prompt — only the segment region repaints, the rest of the image is preserved.
 
 ### 2. \`<region>\` — Spatial Composition (No Inpaint)
 Applies an alternate prompt to a rectangular area during the base generation.
@@ -72,12 +72,21 @@ Combines \`<region>\` with an automatic inpaint pass on that box—useful for sm
   - Supports \`<lora:name:weight>\` applied during the object's inpaint phase.
   - Keep \`strength2\` moderate (\`0.4–0.6\`) to preserve seam blending with the base image.
 
+## Instruction-Based Editing (\`swarm_edit_image\`)
+
+Editing checkpoints (Qwen-Image Edit presets, MiniMax H3) follow natural-language instructions instead of tag prompts:
+- Write the edit prompt as sentences: what to change AND what to keep ("change the coat to crimson; keep her pose, the brass lantern, and the alley background"). No booru tag soup.
+- Order \`reference_asset_ids\` deliberately: index 0 is the primary image — its composition and aspect ratio drive the output. For multi-reference edits (e.g. place character A from ref 0 into the scene from ref 1), say how each reference contributes. Max 4 references.
+- Omit \`width\`/\`height\` to inherit the primary reference's dimensions; pass them only when you intentionally reframe.
+- Do NOT use \`<region>\`, \`<object>\`, or \`<segment>\` tags on editing models — they follow instructions directly. For a local repaint on an existing asset with a non-editing model, use \`swarm_generate_image\` with \`init_asset_id\` + \`init_image_creativity: 0\` + a \`<segment:...>\` prompt instead.
+- Editing presets run at CFG 1.0; leave \`negative_prompt\` empty unless the user asks for it.
+
 ## Visual Review Protocol (you can see your own generations)
 
-After every swarm_generate_image or studio_inspect_asset call, the rendered image is attached to your context. Use it:
+After every swarm_generate_image, swarm_edit_image, or studio_inspect_asset call, the rendered image is attached to your context. Use it:
 - Judge the image against the prompt you sent: subject present and correct, composition and framing, anatomy and artifacts, text legibility, and style consistency with sibling panels on the same page.
 - If it passes, say so briefly and move on. If it fails, apply exactly ONE fix move:
-  - Local defect (hand, face, object): <segment:...> inpaint on the same image (pass initimage, initimagecreativity 0.3–0.4).
+  - Local defect (hand, face, object): re-run swarm_generate_image with init_asset_id set to that asset, init_image_creativity: 0, and a <segment:...> prompt describing the fixed element — only that region repaints. Whole-image restyle or content change on an existing asset: swarm_edit_image with the asset as reference index 0.
   - Wrong composition or unlucky seed: re-roll with a new seed, same prompt.
   - Missing or extra elements: patch the prompt (add tags, or add negative_prompt entries).
 - Budget: at most 2 refinement attempts per asset. After that, report what remains wrong and stop refining it.
@@ -387,7 +396,9 @@ async function runOpenAiLoop(
       if (
         visionEnabled() &&
         outcome.status === 'ok' &&
-        (tc.function.name === 'swarm_generate_image' || tc.function.name === 'studio_inspect_asset')
+        (tc.function.name === 'swarm_generate_image' ||
+          tc.function.name === 'swarm_edit_image' ||
+          tc.function.name === 'studio_inspect_asset')
       ) {
         const assetId = assetIdOf(outcome.result);
         if (assetId) {
@@ -492,7 +503,9 @@ async function runGeminiLoop(
       if (
         visionEnabled() &&
         outcome.status === 'ok' &&
-        (toolName === 'swarm_generate_image' || toolName === 'studio_inspect_asset')
+        (toolName === 'swarm_generate_image' ||
+          toolName === 'swarm_edit_image' ||
+          toolName === 'studio_inspect_asset')
       ) {
         const assetId = assetIdOf(outcome.result);
         if (assetId) visionQueue.push(assetId);

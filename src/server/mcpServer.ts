@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { createPageFromTemplate } from '../shared/templates.ts';
-import { DEFAULT_WORKFLOW_PRESETS, resolveWorkflowConfig } from '../shared/workflows.ts';
+import { DEFAULT_WORKFLOW_PRESETS, matchModelFromCatalog, resolveWorkflowConfig } from '../shared/workflows.ts';
 import type {
   GeneratedAsset,
   GenerationJob,
@@ -8,6 +8,7 @@ import type {
   McpInvocationLog,
   McpToolDefinition,
   PageMode,
+  SwarmModelItem,
   TailDirection,
   TextElementKind,
   WorkflowPreset,
@@ -66,7 +67,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     name: 'swarm_generate_image',
     category: 'swarmui',
     description:
-      'Queue and generate an image with full control over prompt, negative prompt, model, LoRAs with per-LoRA strengths, CFG scale, steps, sampler, scheduler, dimensions, and seed.',
+      'Queue and generate an image with full control over prompt, negative prompt, model, LoRAs with per-LoRA strengths, CFG scale, steps, sampler, scheduler, dimensions, and seed. Pass init_asset_id (with init_image_creativity) to run an img2img pass — e.g. a <segment> fix — on an existing asset.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -90,14 +91,80 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         steps: { type: 'number', description: 'Sampling step count (e.g. 20–32).' },
         sampler: { type: 'string', description: 'Sampler name (e.g. euler, euler_ancestral, dpmpp_2m_sde_gpu).' },
         scheduler: { type: 'string', description: 'Scheduler name (e.g. normal, karras, simple, beta).' },
-        width: { type: 'number', description: 'Image width in pixels (multiple of 64).' },
-        height: { type: 'number', description: 'Image height in pixels (multiple of 64).' },
+        width: {
+          type: 'number',
+          description: 'Image width in pixels (multiple of 64). With init_asset_id, omit to inherit the source asset dimensions.',
+        },
+        height: {
+          type: 'number',
+          description: 'Image height in pixels (multiple of 64). With init_asset_id, omit to inherit the source asset dimensions.',
+        },
         seed: { type: 'number', description: 'Fixed integer seed for consistency, or -1 for random.' },
         shot_type: { type: 'string', description: 'Optional camera framing note (e.g. Wide Establishing, Close-Up).' },
+        init_asset_id: {
+          type: 'string',
+          description: 'Optional existing asset ID used as the img2img init image (e.g. a <segment> fix on that asset).',
+        },
+        init_image_creativity: {
+          type: 'number',
+          description:
+            'Init-image denoising creativity 0–1. Use 0 so only <segment:...> regions repaint; defaults to 0 when the prompt contains <segment, otherwise 0.6.',
+        },
         target_page_id: { type: 'string', description: 'Optional page ID to automatically attach this artwork to.' },
         target_panel_id: { type: 'string', description: 'Optional panel ID inside target_page_id to place this artwork into.' },
       },
       required: ['prompt'],
+    },
+  },
+  {
+    name: 'swarm_edit_image',
+    category: 'swarmui',
+    description:
+      'Instruction-based image editing on editing checkpoints (Qwen-Image Edit, MiniMax H3): pass 1–4 existing studio assets as ordered references and describe in plain language what to change and what to keep. Index 0 is the primary image whose composition and aspect ratio the output follows. Defaults to an editing preset — not Anima.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Short descriptive title for the edited asset.' },
+        prompt: {
+          type: 'string',
+          description:
+            'Natural-language edit instruction: what to change and what to keep (e.g. "change the coat to crimson; keep her pose, the lantern, and the alley background"). No booru tag soup.',
+        },
+        reference_asset_ids: {
+          type: 'array',
+          description:
+            'Ordered asset IDs to edit from (1–4). Index 0 = primary image/aspect ratio. Deliberate order: describe how each reference contributes.',
+          items: { type: 'string' },
+        },
+        model: {
+          type: 'string',
+          description:
+            'Editing checkpoint from swarm_list_models. Defaults to the editing preset model, matched against the live catalog (or SWARMUI_EDIT_MODEL).',
+        },
+        loras: {
+          type: 'array',
+          description: 'Optional editor LoRAs with name and strength (-2.0 to 2.0).',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              strength: { type: 'number' },
+            },
+            required: ['name', 'strength'],
+          },
+        },
+        cfg_scale: { type: 'number', description: 'CFG scale (editing presets use 1.0).' },
+        steps: { type: 'number', description: 'Sampling steps (base preset 20, turbo 8, MiniMax H3 6).' },
+        sampler: { type: 'string', description: 'Sampler name (presets use euler).' },
+        scheduler: { type: 'string', description: 'Scheduler name (presets use simple).' },
+        width: { type: 'number', description: 'Output width; omit to inherit the primary reference image size.' },
+        height: { type: 'number', description: 'Output height; omit to inherit the primary reference image size.' },
+        seed: { type: 'number', description: 'Fixed integer seed for consistency, or -1 for random.' },
+        negative_prompt: { type: 'string', description: 'Rarely needed at CFG 1.0 on editing models.' },
+        target_page_id: { type: 'string', description: 'Optional page ID to automatically attach the edited artwork to.' },
+        target_panel_id: { type: 'string', description: 'Optional panel ID inside target_page_id to place this edit into.' },
+      },
+      required: ['prompt', 'reference_asset_ids'],
     },
   },
   {
@@ -295,6 +362,8 @@ export async function executeMcpTool(
       case 'swarm_generate_image': {
         const targetPageId = typeof args.target_page_id === 'string' ? args.target_page_id : undefined;
         const targetPanelId = typeof args.target_panel_id === 'string' ? args.target_panel_id : undefined;
+        // With an init image, omitted dimensions inherit the source asset (inside swarmuiClient).
+        const hasInitAsset = typeof args.init_asset_id === 'string' && args.init_asset_id.trim().length > 0;
 
         const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
         const activeWf =
@@ -345,13 +414,20 @@ export async function executeMcpTool(
             width:
               args.width !== undefined
                 ? Number(args.width)
-                : (wfDefaults?.width ?? 1152),
+                : hasInitAsset
+                  ? undefined
+                  : (wfDefaults?.width ?? 1152),
             height:
               args.height !== undefined
                 ? Number(args.height)
-                : (wfDefaults?.height ?? 768),
+                : hasInitAsset
+                  ? undefined
+                  : (wfDefaults?.height ?? 768),
             seed: args.seed !== undefined ? Number(args.seed) : -1,
             shotType: typeof args.shot_type === 'string' ? args.shot_type : undefined,
+            initAssetId: typeof args.init_asset_id === 'string' ? args.init_asset_id : undefined,
+            initImageCreativity:
+              args.init_image_creativity !== undefined ? Number(args.init_image_creativity) : undefined,
           },
           {
             triggeredBy: ctx.source === 'director' ? 'director' : 'mcp',
@@ -400,6 +476,127 @@ export async function executeMcpTool(
             error: job.error || 'Generation failed.',
           };
           summary = job.error || 'Image generation failed.';
+        }
+        break;
+      }
+
+      case 'swarm_edit_image': {
+        const refIds = Array.isArray(args.reference_asset_ids)
+          ? args.reference_asset_ids
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim())
+          : [];
+        if (refIds.length === 0) {
+          throw new Error(
+            'swarm_edit_image requires reference_asset_ids: 1–4 studio asset IDs, primary image first.',
+          );
+        }
+        if (refIds.length > 4) {
+          throw new Error(`swarm_edit_image accepts at most 4 reference images (got ${refIds.length}).`);
+        }
+        const targetPageId = typeof args.target_page_id === 'string' ? args.target_page_id : undefined;
+        const targetPanelId = typeof args.target_panel_id === 'string' ? args.target_panel_id : undefined;
+
+        // Editing presets only — never the Anima/Krea2 generation defaults.
+        const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
+        const editPresets = workflows.filter((w) => w.mode === 'edit');
+        const presetPool = editPresets.length ? editPresets : DEFAULT_WORKFLOW_PRESETS.filter((w) => w.mode === 'edit');
+        const preset = presetPool[0];
+        if (!preset) {
+          throw new Error('No instruction-editing workflow presets are configured.');
+        }
+        const resolved = resolveWorkflowConfig(preset, preset.subflows[0]);
+
+        // Model choice: explicit arg > SWARMUI_EDIT_MODEL > live-catalog match of the preset model > preset default.
+        const envModel = process.env.SWARMUI_EDIT_MODEL?.trim();
+        const explicitModel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined;
+        const explicitLoras = Array.isArray(args.loras)
+          ? (args.loras as Array<{ name: string; strength: number }>)
+          : undefined;
+        const loraSource = explicitLoras ?? resolved.loras;
+        const needCatalog = !explicitModel && !envModel;
+        const [catalogModels, liveLoras] = await Promise.all([
+          needCatalog ? swarmuiClient.listModels('Stable-Diffusion') : Promise.resolve([] as SwarmModelItem[]),
+          loraSource.length > 0 ? swarmuiClient.listModels('LoRA') : Promise.resolve([] as SwarmModelItem[]),
+        ]);
+        const matchedModel = needCatalog
+          ? matchModelFromCatalog(resolved.model, preset.architecture, catalogModels)
+          : null;
+        const model = explicitModel ?? envModel ?? matchedModel ?? resolved.model;
+
+        // SwarmUI fails the whole loras param if any name is invalid, so drop unknown names.
+        const liveLoraNames = new Set(liveLoras.map((m) => m.name));
+        const skippedLoras = loraSource.filter((l) => !liveLoraNames.has(l.name)).map((l) => l.name);
+        const validLoras = loraSource.filter((l) => liveLoraNames.has(l.name));
+
+        const { completion } = queueManager.enqueue(
+          {
+            prompt: String(args.prompt ?? ''),
+            negativePrompt:
+              typeof args.negative_prompt === 'string' ? args.negative_prompt : resolved.negativePrompt,
+            model,
+            loras: validLoras,
+            mode: 'edit',
+            referenceAssetIds: refIds,
+            cfgScale: args.cfg_scale !== undefined ? Number(args.cfg_scale) : resolved.cfgScale,
+            steps: args.steps !== undefined ? Number(args.steps) : resolved.steps,
+            sampler: typeof args.sampler === 'string' && args.sampler.trim() ? args.sampler : resolved.sampler,
+            scheduler:
+              typeof args.scheduler === 'string' && args.scheduler.trim() ? args.scheduler : resolved.scheduler,
+            // Omitted dimensions inherit the primary reference image inside swarmuiClient (rounded to 32).
+            width: args.width !== undefined ? Number(args.width) : undefined,
+            height: args.height !== undefined ? Number(args.height) : undefined,
+            seed: args.seed !== undefined ? Number(args.seed) : -1,
+          },
+          {
+            triggeredBy: ctx.source === 'director' ? 'director' : 'mcp',
+            provider: ctx.preferredImageProvider,
+            targetPageId,
+            targetPanelId,
+            title: typeof args.title === 'string' ? args.title : undefined,
+          },
+        );
+
+        const { job, asset } = await completion;
+        ctx.createdJobs.push(job);
+        if (asset) {
+          ctx.createdAssets.push(asset);
+          if (targetPageId && targetPanelId) {
+            ctx.mutations.push({
+              type: 'assign_panel_asset',
+              pageId: targetPageId,
+              panelId: targetPanelId,
+              assetId: asset.id,
+            });
+          }
+          result = {
+            jobId: job.id,
+            status: job.status,
+            provider: job.provider,
+            assetId: asset.id,
+            title: asset.title,
+            seed: asset.params.seed,
+            model: asset.params.model,
+            width: asset.params.width ?? null,
+            height: asset.params.height ?? null,
+            referenceAssetIds: refIds,
+            assignedTo: targetPageId && targetPanelId ? { pageId: targetPageId, panelId: targetPanelId } : null,
+            skippedLoras,
+          };
+          summary =
+            `Edited "${asset.title}" from ${refIds.length} reference image${refIds.length === 1 ? '' : 's'} via ${job.provider} (${asset.params.model.split('/').pop()}, ${asset.params.steps} steps, seed ${asset.params.seed}).` +
+            (skippedLoras.length
+              ? ` Skipped unknown LoRA${skippedLoras.length === 1 ? '' : 's'}: ${skippedLoras.join(', ')}.`
+              : '');
+        } else {
+          status = 'error';
+          result = {
+            jobId: job.id,
+            status: job.status,
+            provider: job.provider,
+            error: job.error || 'Image editing failed.',
+          };
+          summary = job.error || 'Image editing failed.';
         }
         break;
       }

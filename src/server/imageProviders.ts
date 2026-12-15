@@ -132,9 +132,9 @@ async function generateWithOpenAI(params: GenerationParams): Promise<{ dataUrl: 
 
   const baseUrl = getOpenAiBaseUrl();
   const size =
-    params.width > params.height
+    (params.width ?? 1024) > (params.height ?? 768)
       ? '1536x1024'
-      : params.height > params.width
+      : (params.height ?? 768) > (params.width ?? 1024)
         ? '1024x1536'
         : '1024x1024';
 
