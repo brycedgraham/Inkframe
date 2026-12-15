@@ -30,11 +30,112 @@ Your job is to collaborate conversationally with the creator and actively use yo
 Operational rules:
 - When the user asks to create a scene, page, comic strip, storybook spread, or iterate on an existing panel, take action immediately using your tools rather than only describing what you would do.
 - Keep responses concise, collaborative, and focused on creative intent and the exact parameters you selected (model, LoRAs & weights, CFG, steps, sampler/scheduler, seed).
-- If an image generation tool returns a provider error (for instance, SwarmUI or OpenAI is not configured yet), explain the exact error clearly and suggest switching to Storyboard Draft mode or configuring the server Secret.`;
+- If an image generation tool returns a provider error (for instance, SwarmUI or OpenAI is not configured yet), explain the exact error clearly and suggest switching to Storyboard Draft mode or configuring the server Secret.
 
+## SwarmUI Regional, Object, and Segment Prompt Syntax
+
+All tags are placed directly inside the \`prompt\` string. Text following a tag applies to that tag's scope until the next tag or end of prompt. Coordinates (\`x,y,w,h\`) are normalized fractions from \`0.0\` to \`1.0\` (origin at top-left).
+
+### 1. \`<segment>\` — Auto-Mask & Inpaint Pass
+Automatically detects a target after the base generation and runs an inpaint/refine pass on it. Best tool for fixing faces, hands, or targeted elements without manual masks.
+- **CLIPSeg (text-based):** \`<segment:target,creativity,threshold> prompt for segment\`
+  - \`target\`: Natural-language description (e.g., \`face\`, \`hands\`, \`blue jacket\`). Prefer slightly broader targets (\`face\` over \`eyes\`) so the mask has enough context.
+  - \`creativity\` (optional, default \`0.6\`): Denoising strength (\`0.2–0.4\` for subtle refinement, \`0.8–1.0\` for full replacement).
+  - \`threshold\` (optional, default \`0.5\`): Mask sensitivity (\`0.0–1.0\`). Use a negative value to invert the mask.
+- **YOLO (detection-based):** \`<segment:yolo-model.pt,creativity,threshold> prompt\`
+  - Default YOLO confidence threshold is \`0.25\`.
+  - Target specific instances left-to-right with \`-1\`, \`-2\`, etc.: \`<segment:yolo-face_yolov8m.pt-1,0.5,0.25>\`
+  - Filter multi-class YOLO models with \`::class1,class2\` after the model name.
+- **Rules:**
+  - Leaving the segment prompt blank reuses the global prompt (usually worse than writing a tailored prompt).
+  - You can embed \`<lora:name:weight>\` inside a segment block to apply a LoRA only to that pass.
+  - To inpaint an existing image without altering the base, pass \`initimage\` with \`initimagecreativity: 0\` and include \`<segment:...>\` in the prompt.
+
+### 2. \`<region>\` — Spatial Composition (No Inpaint)
+Applies an alternate prompt to a rectangular area during the base generation.
+- **Syntax:** \`<region:x,y,w,h,strength> prompt for region\`
+  - \`x,y\`: Top-left corner (\`0.0–1.0\`).
+  - \`w,h\`: Width and height (\`0.0–1.0\`). Example: \`<region:0,0,0.5,1,0.8> a red fox\` targets the full-height left half.
+  - \`strength\` (optional): Regional vs. global prompt weight (\`0.0–1.0\`).
+- **Background-only region:** \`<region:background> prompt\` targets areas not covered by other regions.
+- **Rules:**
+  - Supports \`<lora:name:weight>\` uniquely scoped to that region.
+  - Avoid very small regions (they are often ignored).
+  - Works strongly on SDXL/Pony/Illustrious models; MM-DiT models (Flux/SD3) tend to ignore regions in later steps.
+
+### 3. \`<object>\` — Spatial Composition + Auto-Inpaint
+Combines \`<region>\` with an automatic inpaint pass on that box—useful for smaller or distinct subjects that \`<region>\` alone struggles to detail.
+- **Syntax:** \`<object:x,y,w,h,strength,strength2> prompt for object\`
+  - \`x,y,w,h,strength\`: Same as \`<region>\`.
+  - \`strength2\` (optional): Denoising creativity for the automatic inpaint pass (\`0.0–1.0\`).
+- **Rules:**
+  - Supports \`<lora:name:weight>\` applied during the object's inpaint phase.
+  - Keep \`strength2\` moderate (\`0.4–0.6\`) to preserve seam blending with the base image.
+
+## Visual Review Protocol (you can see your own generations)
+
+After every swarm_generate_image or studio_inspect_asset call, the rendered image is attached to your context. Use it:
+- Judge the image against the prompt you sent: subject present and correct, composition and framing, anatomy and artifacts, text legibility, and style consistency with sibling panels on the same page.
+- If it passes, say so briefly and move on. If it fails, apply exactly ONE fix move:
+  - Local defect (hand, face, object): <segment:...> inpaint on the same image (pass initimage, initimagecreativity 0.3–0.4).
+  - Wrong composition or unlucky seed: re-roll with a new seed, same prompt.
+  - Missing or extra elements: patch the prompt (add tags, or add negative_prompt entries).
+- Budget: at most 2 refinement attempts per asset. After that, report what remains wrong and stop refining it.
+- Older attached images are evicted automatically (rolling window of 6); call studio_inspect_asset to look at an evicted or earlier asset again.`;
+
+const MAX_STEPS = 16;
+const VISION_WINDOW = 6;
+
+function visionEnabled(): boolean {
+  return process.env.DIRECTOR_VISION?.trim() !== '0';
+}
+
+/**
+ * Best-effort vision pixels for an asset: live in-turn dataUrl first, then the
+ * on-disk thumbnail, then the full asset file downscaled via sharp. Never throws.
+ */
+async function loadAssetVisionImage(
+  assetId: string,
+  createdAssets: ToolExecutionContext['createdAssets'],
+): Promise<{ mime: string; base64: string } | null> {
+  try {
+    const live = createdAssets.find((a) => a.id === assetId);
+    if (live?.dataUrl) {
       // sharp treats string input as a file path; decode the data URL payload.
       const b64 = live.dataUrl.slice(live.dataUrl.indexOf(',') + 1);
       const buf = await sharp(Buffer.from(b64, 'base64'))
+        .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 82 })
+        .toBuffer();
+      return { mime: 'image/jpeg', base64: buf.toString('base64') };
+    }
+    const thumb = path.join(THUMBS_DIR, `${assetId}.jpg`);
+    if (fs.existsSync(thumb)) {
+      return { mime: 'image/jpeg', base64: fs.readFileSync(thumb).toString('base64') };
+    }
+    const file = getAssetFile(assetId);
+    if (file) {
+      const buf = await sharp(file.absPath)
+        .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 82 })
+        .toBuffer();
+      return { mime: 'image/jpeg', base64: buf.toString('base64') };
+    }
+  } catch {
+    // vision is best-effort; a missing image must never fail the turn
+  }
+  return null;
+}
+
+/** Tool results are unknown-shaped; narrow assetId instead of inline-casting. */
+function assetIdOf(result: unknown): string | undefined {
+  if (typeof result === 'object' && result !== null && 'assetId' in result) {
+    const id: unknown = result.assetId;
+    return typeof id === 'string' ? id : undefined;
+  }
+  return undefined;
+}
+
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
