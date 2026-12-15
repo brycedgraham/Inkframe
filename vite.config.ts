@@ -34,6 +34,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Reachable from Tailscale (100.x.y.z) and other tailnet hosts, not just localhost.
+      allowedHosts: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

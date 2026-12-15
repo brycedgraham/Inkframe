@@ -14,6 +14,7 @@ import type {
   WorkspaceMutation,
 } from '../shared/types.ts';
 import { queueManager } from './queueManager.ts';
+import { getAssetFile } from './studioStore.ts';
 import { swarmuiClient } from './swarmuiClient.ts';
 
 export const MCP_TOOLS: McpToolDefinition[] = [
@@ -108,6 +109,19 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         limit: { type: 'number', description: 'Max number of recent jobs to return (default 10).' },
       },
+    },
+  },
+  {
+    name: 'studio_inspect_asset',
+    category: 'studio',
+    description:
+      'Re-examine an existing generated asset (by asset_id). The rendered image is attached to the turn so you can inspect it directly — use this to re-check evicted or earlier panels.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        asset_id: { type: 'string', description: 'Asset ID from swarm_generate_image or workspace state.' },
+      },
+      required: ['asset_id'],
     },
   },
   {
@@ -388,6 +402,35 @@ export async function executeMcpTool(
           jobs,
         };
         summary = `Queue has ${jobs.length} recent job(s).`;
+        break;
+      }
+
+      case 'studio_inspect_asset': {
+        const assetId = String(args.asset_id ?? '');
+        if (!assetId) {
+          status = 'error';
+          result = { error: 'asset_id is required.' };
+          summary = 'studio_inspect_asset requires an asset_id.';
+          break;
+        }
+        const live = ctx.createdAssets.find((a) => a.id === assetId);
+        const file = live ? null : getAssetFile(assetId);
+        if (!live && !file) {
+          status = 'error';
+          result = { error: `Unknown asset_id "${assetId}".` };
+          summary = `No asset found for id ${assetId}.`;
+          break;
+        }
+        result = {
+          assetId,
+          title: live?.title ?? assetId,
+          prompt: live?.prompt ?? null,
+          provider: live?.provider ?? null,
+          params: live?.params ?? null,
+          createdAt: live?.createdAt ?? null,
+          note: 'The rendered image is attached to this turn so you can inspect it directly.',
+        };
+        summary = `Inspected asset "${live?.title ?? assetId}" (${assetId}).`;
         break;
       }
 

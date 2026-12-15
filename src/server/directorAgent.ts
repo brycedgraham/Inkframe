@@ -1,5 +1,8 @@
 import { FunctionDeclaration, GoogleGenAI, Type, type Content, type Part } from '@google/genai';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import sharp from 'sharp';
 import type {
   DirectorTurnEvent,
   DirectorTurnResult,
@@ -12,6 +15,7 @@ import type {
   WorkspaceSnapshot,
 } from '../shared/types.ts';
 import { executeMcpTool, MCP_TOOLS, type ToolExecutionContext } from './mcpServer.ts';
+import { getAssetFile, THUMBS_DIR } from './studioStore.ts';
 
 export const DEFAULT_DIRECTOR_SYSTEM_PROMPT = `You are the Art Director & Storyboard Architect inside Inkframe, an LLM-first comic book and illustrated storybook studio powered by SwarmUI MCP tooling.
 
@@ -151,20 +155,52 @@ async function runOpenAiLoop(
 
   const tools = getOpenAiTools();
 
-  for (let step = 0; step < 8; step++) {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: chatMessages,
-        tools,
-        tool_choice: 'auto',
-      }),
+  // Rolling window of attached vision images; oldest gets stubbed out.
+  const visionIdx: number[] = [];
+  const pushVision = (text: string, img: { mime: string; base64: string }) => {
+    chatMessages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text },
+        { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } },
+      ],
     });
+    visionIdx.push(chatMessages.length - 1);
+    while (visionIdx.length > VISION_WINDOW) {
+      const oldIdx = visionIdx.shift()!;
+      chatMessages[oldIdx] = {
+        role: 'user',
+        content: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]',
+      };
+    }
+  };
+
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const postChat = () =>
+      fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: chatMessages,
+          tools,
+          tool_choice: 'auto',
+        }),
+      });
+    let response = await postChat();
+    if (!response.ok && response.status === 400 && chatMessages.some((m) => Array.isArray(m.content))) {
+      // Endpoint rejected image parts: strip them and retry once, text-only.
+      for (const m of chatMessages) {
+        if (Array.isArray(m.content)) {
+          m.content = m.content.filter((p) => p?.type !== 'image_url');
+        }
+      }
+      onEvent?.({ type: 'thought', text: 'Endpoint rejected image parts; continuing text-only for this turn.' });
+      response = await postChat();
+    }
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
@@ -243,6 +279,20 @@ async function runOpenAiLoop(
             ? `${resultJson.slice(0, 8000)}…[truncated ${resultJson.length - 8000} chars]`
             : resultJson,
       });
+
+      if (
+        visionEnabled() &&
+        outcome.status === 'ok' &&
+        (tc.function.name === 'swarm_generate_image' || tc.function.name === 'studio_inspect_asset')
+      ) {
+        const assetId = assetIdOf(outcome.result);
+        if (assetId) {
+          const img = await loadAssetVisionImage(assetId, ctx.createdAssets);
+          if (img) {
+            pushVision(`Artwork ${assetId} — inspect it against the prompt before continuing.`, img);
+          }
+        }
+      }
     }
   }
 
@@ -267,8 +317,9 @@ async function runGeminiLoop(
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
+  const visionIdx: number[] = [];
 
-  for (let step = 0; step < 8; step++) {
+  for (let step = 0; step < MAX_STEPS; step++) {
     const response = await ai.models.generateContent({
       model,
       contents,
@@ -298,6 +349,7 @@ async function runGeminiLoop(
     }
 
     const responseParts: Part[] = [];
+    const visionQueue: string[] = [];
     for (const fc of functionCalls) {
       const toolName = fc.name ?? '';
       const args = (fc.args ?? {}) as Record<string, unknown>;
@@ -333,12 +385,40 @@ async function runGeminiLoop(
           },
         },
       });
+      if (
+        visionEnabled() &&
+        outcome.status === 'ok' &&
+        (toolName === 'swarm_generate_image' || toolName === 'studio_inspect_asset')
+      ) {
+        const assetId = assetIdOf(outcome.result);
+        if (assetId) visionQueue.push(assetId);
+      }
     }
 
     contents.push({
       role: 'user',
       parts: responseParts,
     });
+
+    for (const assetId of visionQueue) {
+      const img = await loadAssetVisionImage(assetId, ctx.createdAssets);
+      if (!img) continue;
+      contents.push({
+        role: 'user',
+        parts: [
+          { text: `Artwork ${assetId} — inspect it against the prompt before continuing.` },
+          { inlineData: { mimeType: img.mime, data: img.base64 } },
+        ],
+      });
+      visionIdx.push(contents.length - 1);
+      while (visionIdx.length > VISION_WINDOW) {
+        const oldIdx = visionIdx.shift()!;
+        contents[oldIdx] = {
+          role: 'user',
+          parts: [{ text: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]' }],
+        };
+      }
+    }
   }
 
   return {
