@@ -134,6 +134,29 @@ export interface DirectorMessage {
   timestamp: string;
 }
 
+export interface DirectorTurnResult {
+  reply: string;
+  toolCalls: ToolCallTrace[];
+  mutations: WorkspaceMutation[];
+  createdJobs: GenerationJob[];
+  createdAssets: GeneratedAsset[];
+  providerUsed: string;
+}
+
+export type DirectorTurnEvent =
+  | { type: 'thought'; text: string }
+  | { type: 'tool_start'; id: string; name: string; args: Record<string, unknown> }
+  | {
+      type: 'tool_end';
+      id: string;
+      name: string;
+      status: 'ok' | 'error';
+      summary: string;
+      durationMs: number;
+    }
+  | { type: 'error'; message: string }
+  | { type: 'done'; result: DirectorTurnResult };
+
 export interface WorkflowBaseConfig {
   model: string;
   negativePrompt: string;

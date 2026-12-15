@@ -1,6 +1,8 @@
 import { FunctionDeclaration, GoogleGenAI, Type, type Content, type Part } from '@google/genai';
 import crypto from 'node:crypto';
 import type {
+  DirectorTurnEvent,
+  DirectorTurnResult,
   GeneratedAsset,
   GenerationJob,
   ImageProviderId,
@@ -127,19 +129,13 @@ export interface DirectorTurnRequest {
   preferredImageProvider?: ImageProviderId;
 }
 
-export interface DirectorTurnResult {
-  reply: string;
-  toolCalls: ToolCallTrace[];
-  mutations: WorkspaceMutation[];
-  createdJobs: GenerationJob[];
-  createdAssets: GeneratedAsset[];
-  providerUsed: string;
-}
+type TurnEventSink = (ev: DirectorTurnEvent) => void;
 
 async function runOpenAiLoop(
   req: DirectorTurnRequest,
   ctx: ToolExecutionContext,
   toolTraces: ToolCallTrace[],
+  onEvent?: TurnEventSink,
 ): Promise<{ reply: string; providerUsed: string }> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
@@ -202,6 +198,10 @@ async function runOpenAiLoop(
       };
     }
 
+    if (msg.content?.trim()) {
+      onEvent?.({ type: 'thought', text: msg.content.trim() });
+    }
+
     chatMessages.push({
       role: 'assistant',
       content: msg.content ?? '',
@@ -215,11 +215,21 @@ async function runOpenAiLoop(
       } catch {
         parsedArgs = {};
       }
+      const traceId = tc.id || `tc-${crypto.randomUUID().slice(0, 8)}`;
+      onEvent?.({ type: 'tool_start', id: traceId, name: tc.function.name, args: parsedArgs });
       const outcome = await executeMcpTool(tc.function.name, parsedArgs, ctx);
       toolTraces.push({
-        id: tc.id || `tc-${crypto.randomUUID().slice(0, 8)}`,
+        id: traceId,
         name: tc.function.name,
         args: parsedArgs,
+        status: outcome.status,
+        summary: outcome.summary,
+        durationMs: outcome.durationMs,
+      });
+      onEvent?.({
+        type: 'tool_end',
+        id: traceId,
+        name: tc.function.name,
         status: outcome.status,
         summary: outcome.summary,
         durationMs: outcome.durationMs,
@@ -246,6 +256,7 @@ async function runGeminiLoop(
   req: DirectorTurnRequest,
   ctx: ToolExecutionContext,
   toolTraces: ToolCallTrace[],
+  onEvent?: TurnEventSink,
 ): Promise<{ reply: string; providerUsed: string }> {
   const ai = createGeminiClient();
   const model = 'gemini-4-hydrogen';
@@ -277,6 +288,11 @@ async function runGeminiLoop(
       };
     }
 
+    const interimText = response.text?.trim();
+    if (interimText) {
+      onEvent?.({ type: 'thought', text: interimText });
+    }
+
     if (candidateContent) {
       contents.push(candidateContent);
     }
@@ -285,11 +301,21 @@ async function runGeminiLoop(
     for (const fc of functionCalls) {
       const toolName = fc.name ?? '';
       const args = (fc.args ?? {}) as Record<string, unknown>;
+      const traceId = fc.id || `tc-${crypto.randomUUID().slice(0, 8)}`;
+      onEvent?.({ type: 'tool_start', id: traceId, name: toolName, args });
       const outcome = await executeMcpTool(toolName, args, ctx);
       toolTraces.push({
-        id: fc.id || `tc-${crypto.randomUUID().slice(0, 8)}`,
+        id: traceId,
         name: toolName,
         args,
+        status: outcome.status,
+        summary: outcome.summary,
+        durationMs: outcome.durationMs,
+      });
+      onEvent?.({
+        type: 'tool_end',
+        id: traceId,
+        name: toolName,
         status: outcome.status,
         summary: outcome.summary,
         durationMs: outcome.durationMs,
@@ -321,7 +347,10 @@ async function runGeminiLoop(
   };
 }
 
-export async function runDirectorTurn(req: DirectorTurnRequest): Promise<DirectorTurnResult> {
+export async function runDirectorTurn(
+  req: DirectorTurnRequest,
+  onEvent?: TurnEventSink,
+): Promise<DirectorTurnResult> {
   if (!Array.isArray(req.messages) || req.messages.length === 0) {
     throw new Error('At least one user message is required.');
   }
@@ -361,8 +390,8 @@ export async function runDirectorTurn(req: DirectorTurnRequest): Promise<Directo
 
   const outcome =
     chosen === 'openai'
-      ? await runOpenAiLoop(req, ctx, toolTraces)
-      : await runGeminiLoop(req, ctx, toolTraces);
+      ? await runOpenAiLoop(req, ctx, toolTraces, onEvent)
+      : await runGeminiLoop(req, ctx, toolTraces, onEvent);
 
   return {
     reply: outcome.reply,

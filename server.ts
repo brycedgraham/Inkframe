@@ -9,7 +9,12 @@ import { handleMcpJsonRpc, getMcpLogs, MCP_TOOLS } from './src/server/mcpServer.
 import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
 import { queueManager } from './src/server/queueManager.ts';
 import { swarmuiClient } from './src/server/swarmuiClient.ts';
-import type { ImageProviderId, LlmProviderId, ProviderStatus } from './src/shared/types.ts';
+import type {
+  DirectorTurnEvent,
+  ImageProviderId,
+  LlmProviderId,
+  ProviderStatus,
+} from './src/shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,26 +64,46 @@ async function startServer() {
   });
 
   app.post('/api/director/chat', async (req, res) => {
+    const body = req.body as {
+      messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      systemPrompt?: string;
+      workspace?: unknown;
+      preferredLlm?: LlmProviderId;
+      preferredImageProvider?: ImageProviderId;
+    };
+    const turnArgs = {
+      messages: body.messages ?? [],
+      systemPrompt: body.systemPrompt,
+      workspace: body.workspace as Parameters<typeof runDirectorTurn>[0]['workspace'],
+      preferredLlm: body.preferredLlm,
+      preferredImageProvider: body.preferredImageProvider,
+    };
+
+    if (!(req.headers.accept ?? '').includes('text/event-stream')) {
+      try {
+        const result = await runDirectorTurn(turnArgs);
+        res.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Art Director request failed.';
+        res.status(500).json({ error: message });
+      }
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    const send = (ev: DirectorTurnEvent) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
     try {
-      const body = req.body as {
-        messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
-        systemPrompt?: string;
-        workspace?: unknown;
-        preferredLlm?: LlmProviderId;
-        preferredImageProvider?: ImageProviderId;
-      };
-      const result = await runDirectorTurn({
-        messages: body.messages ?? [],
-        systemPrompt: body.systemPrompt,
-        workspace: body.workspace as Parameters<typeof runDirectorTurn>[0]['workspace'],
-        preferredLlm: body.preferredLlm,
-        preferredImageProvider: body.preferredImageProvider,
-      });
-      res.json(result);
+      const result = await runDirectorTurn(turnArgs, send);
+      send({ type: 'done', result });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Art Director request failed.';
-      res.status(500).json({ error: message });
+      send({ type: 'error', message });
     }
+    res.end();
   });
 
   // 3. Generation Queue & Direct Enqueue

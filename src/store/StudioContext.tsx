@@ -13,6 +13,7 @@ import {
 } from '../shared/workflows.ts';
 import type {
   DirectorMessage,
+  DirectorTurnEvent,
   GeneratedAsset,
   GenerationJob,
   GenerationParams,
@@ -60,6 +61,9 @@ interface StudioContextValue {
   directorError: string | null;
   directorDraftInput: string;
   setDirectorDraftInput: (text: string) => void;
+  verboseDirector: boolean;
+  setVerboseDirector: (v: boolean) => void;
+  liveEvents: DirectorTurnEvent[];
   preferredLlm: LlmProviderId;
   setPreferredLlm: (p: LlmProviderId) => void;
   preferredImageProvider: ImageProviderId;
@@ -143,6 +147,14 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [isDirectorThinking, setIsDirectorThinking] = useState(false);
   const [directorError, setDirectorError] = useState<string | null>(null);
   const [directorDraftInput, setDirectorDraftInput] = useState('');
+  const [verboseDirector, setVerboseDirectorState] = useState(
+    () => localStorage.getItem('inkframe-verbose-director') === '1',
+  );
+  const [liveEvents, setLiveEvents] = useState<DirectorTurnEvent[]>([]);
+  const setVerboseDirector = useCallback((v: boolean) => {
+    localStorage.setItem('inkframe-verbose-director', v ? '1' : '0');
+    setVerboseDirectorState(v);
+  }, []);
   const [preferredLlm, setPreferredLlm] = useState<LlmProviderId>('auto');
   const [preferredImageProvider, setPreferredImageProvider] = useState<ImageProviderId>('auto');
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
@@ -669,12 +681,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setMessages(nextMessages);
       setDirectorDraftInput('');
       setDirectorError(null);
+      setLiveEvents([]);
       setIsDirectorThinking(true);
 
       try {
         const res = await fetch('/api/director/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
           body: JSON.stringify({
             messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
             systemPrompt: project.systemPrompt,
@@ -684,23 +697,61 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           }),
         });
 
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || `Director request failed (${res.status}).`);
+        if (!res.ok || !res.body) {
+          const text = await res.text().catch(() => '');
+          let message = `Director request failed (${res.status}).`;
+          try {
+            message = (JSON.parse(text).error as string) || message;
+          } catch {
+            // keep default message
+          }
+          throw new Error(message);
         }
 
-        applyExternalMutations(data.mutations ?? [], data.createdJobs ?? [], data.createdAssets ?? []);
-
-        const assistantMsg: DirectorMessage = {
-          id: `msg-${Date.now()}-ai`,
-          role: 'assistant',
-          content: data.reply || 'Workspace updated.',
-          toolCalls: data.toolCalls ?? [],
-          createdAssetIds: (data.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
-          providerUsed: data.providerUsed,
-          timestamp: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, assistantMsg]);
+        let doneReceived = false;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let sep: number;
+          while ((sep = buf.indexOf('\n\n')) !== -1) {
+            const chunk = buf.slice(0, sep);
+            buf = buf.slice(sep + 2);
+            for (const line of chunk.split('\n')) {
+              if (!line.startsWith('data: ')) continue;
+              const ev = JSON.parse(line.slice(6)) as DirectorTurnEvent;
+              if (ev.type === 'done') {
+                doneReceived = true;
+                applyExternalMutations(
+                  ev.result.mutations ?? [],
+                  ev.result.createdJobs ?? [],
+                  ev.result.createdAssets ?? [],
+                );
+                const assistantMsg: DirectorMessage = {
+                  id: `msg-${Date.now()}-ai`,
+                  role: 'assistant',
+                  content: ev.result.reply || 'Workspace updated.',
+                  toolCalls: ev.result.toolCalls ?? [],
+                  createdAssetIds: (ev.result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
+                  providerUsed: ev.result.providerUsed,
+                  timestamp: new Date().toISOString(),
+                };
+                setMessages((prev) => [...prev, assistantMsg]);
+                setLiveEvents([]);
+              } else if (ev.type === 'error') {
+                setDirectorError(ev.message);
+              } else {
+                setLiveEvents((prev) => [...prev, ev]);
+              }
+            }
+          }
+        }
+        if (!doneReceived) {
+          throw new Error('Director stream ended before the turn completed.');
+        }
 
         // Refresh MCP logs in background
         fetch('/api/mcp/logs')
@@ -1067,6 +1118,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     directorError,
     directorDraftInput,
     setDirectorDraftInput,
+    verboseDirector,
+    setVerboseDirector,
+    liveEvents,
     preferredLlm,
     setPreferredLlm,
     preferredImageProvider,
