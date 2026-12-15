@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { GeneratedAsset, ImageProviderId, LoraSpec } from '../shared/types.ts';
+import { CatalogSelect } from './CatalogSelect.tsx';
 import { useStudio } from '../store/StudioContext.tsx';
 import { StudioImage } from './StudioImage.tsx';
 import { WorkflowPresetManager } from './WorkflowPresetManager.tsx';
@@ -302,18 +303,13 @@ export function QueueAssetsDashboard() {
                       Active LoRA Stack & Strengths
                     </span>
                     <div className="flex items-center gap-2">
-                      <select
+                      <CatalogSelect
+                        items={catalog.loras}
                         value={loraToAdd}
-                        onChange={(e) => setLoraToAdd(e.target.value)}
-                        className="bg-[#0E0F12] border border-[#262A33] rounded px-2 py-1 text-xs text-[#F3F4F6] outline-none"
-                      >
-                        <option value="">Select LoRA…</option>
-                        {catalog.loras.map((l) => (
-                          <option key={l.name} value={l.name}>
-                            {l.title} ({l.name})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setLoraToAdd}
+                        emptyLabel="Select LoRA…"
+                        selectClassName="bg-[#0E0F12] border border-[#262A33] rounded px-2 py-1 text-xs text-[#F3F4F6] outline-none"
+                      />
                       <button
                         type="button"
                         onClick={handleAddLora}
@@ -368,22 +364,16 @@ export function QueueAssetsDashboard() {
               </div>
 
               <div className="lg:col-span-5 grid grid-cols-2 gap-3 content-start">
-                <label className="col-span-2 space-y-1">
+                <label className="col-span-2 space-y-1 min-w-0">
                   <span className="text-xs text-[#949BA8]">Checkpoint Model</span>
-                  <select
+                  <CatalogSelect
+                    items={catalog.models}
                     value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className="w-full bg-[#0E0F12] border border-[#262A33] rounded-md px-2.5 py-2 text-xs text-[#F3F4F6] outline-none"
-                  >
-                    {!catalog.models.some((m) => m.name === model) && (
-                      <option value={model}>{model}</option>
-                    )}
-                    {catalog.models.map((m) => (
-                      <option key={m.name} value={m.name}>
-                        {m.title} ({m.architecture})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setModel}
+                    emptyLabel="Select checkpoint…"
+                    className="w-full"
+                    selectClassName="w-full bg-[#0E0F12] border border-[#262A33] rounded-md px-2.5 py-2 text-xs text-[#F3F4F6] outline-none"
+                  />
                 </label>
 
                 <label className="space-y-1">

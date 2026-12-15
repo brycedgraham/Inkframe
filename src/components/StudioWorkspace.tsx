@@ -17,6 +17,7 @@ import {
 import { DEFAULT_SYSTEM_PROMPT_CLIENT } from '../data/starterProject.ts';
 import type { ImageProviderId, LlmProviderId } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
+import { CatalogSelect } from './CatalogSelect.tsx';
 import { PageArtboard } from './PageArtboard.tsx';
 import { StudioImage } from './StudioImage.tsx';
 
@@ -264,25 +265,20 @@ export function StudioWorkspace() {
           {/* On-the-fly Subsequent LoRA Append Bar */}
           {quickLoraOpen && activeSubflow && (
             <div className="pt-2 border-t border-[#222630] flex flex-wrap items-center gap-2">
-              <select
+              <CatalogSelect
+                items={catalog.loras}
                 value={quickLoraName}
-                onChange={(e) => {
-                  const chosen = e.target.value;
+                onChange={(chosen) => {
                   setQuickLoraName(chosen);
                   const ref = catalog.loras.find((l) => l.name === chosen);
                   if (ref?.recommendedWeight !== undefined) {
                     setQuickLoraStrength(ref.recommendedWeight);
                   }
                 }}
-                className="flex-1 min-w-[180px] bg-[#0E0F12] border border-[#262A33] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
-              >
-                <option value="">Choose LoRA from SwarmUI catalog…</option>
-                {catalog.loras.map((l) => (
-                  <option key={l.name} value={l.name}>
-                    {l.title} ({l.name})
-                  </option>
-                ))}
-              </select>
+                emptyLabel="Choose LoRA from SwarmUI catalog…"
+                className="flex-1 min-w-[180px]"
+                selectClassName="bg-[#0E0F12] border border-[#262A33] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+              />
               <input
                 type="text"
                 value={quickLoraName}

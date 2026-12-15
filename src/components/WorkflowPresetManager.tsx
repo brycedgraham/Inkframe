@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, GitBranch, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { resolveWorkflowConfig } from '../shared/workflows.ts';
+import { CatalogSelect } from './CatalogSelect.tsx';
 import type { WorkflowPreset } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
 
@@ -60,6 +61,7 @@ export function WorkflowPresetManager() {
   const handleCreateWorkflow = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWfName.trim() || !newWfModel.trim()) return;
+    if (!catalog.models.some((m) => m.name === newWfModel)) return;
     const id = addWorkflow({
       name: newWfName.trim(),
       architecture: newWfArch.trim() || 'Custom',
@@ -166,13 +168,13 @@ export function WorkflowPresetManager() {
           </label>
           <label className="sm:col-span-4 space-y-1">
             <span className="text-xs text-[#949BA8]">Base Checkpoint Model</span>
-            <input
-              required
-              type="text"
+            <CatalogSelect
+              items={catalog.models}
               value={newWfModel}
-              onChange={(e) => setNewWfModel(e.target.value)}
-              placeholder="SwarmUI model path"
-              className="w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1.5 text-xs font-mono text-[#F3F4F6] outline-none"
+              onChange={setNewWfModel}
+              emptyLabel="Choose checkpoint from catalog…"
+              className="w-full"
+              selectClassName="w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1.5 text-xs font-mono text-[#F3F4F6] outline-none"
             />
           </label>
           <div className="sm:col-span-2 flex justify-end gap-2">
@@ -279,24 +281,18 @@ export function WorkflowPresetManager() {
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
               <label className="sm:col-span-4 space-y-1">
                 <span className="text-xs text-[#949BA8]">Base Checkpoint Model</span>
-                <input
-                  type="text"
-                  list="inkframe-model-list"
+                <CatalogSelect
+                  items={catalog.models}
                   value={selectedWorkflow.baseConfig.model}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     updateWorkflow(selectedWorkflow.id, {
-                      baseConfig: { model: e.target.value },
+                      baseConfig: { model: v },
                     })
                   }
-                  className="w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1.5 text-xs font-mono text-[#F3F4F6] outline-none"
+                  emptyLabel="Choose checkpoint from catalog…"
+                  className="w-full"
+                  selectClassName="w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1.5 text-xs font-mono text-[#F3F4F6] outline-none"
                 />
-                <datalist id="inkframe-model-list">
-                  {catalog.models.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.title}
-                    </option>
-                  ))}
-                </datalist>
               </label>
 
               <label className="sm:col-span-1 space-y-1">
@@ -646,25 +642,20 @@ export function WorkflowPresetManager() {
 
                         {/* Subsequent LoRA On-the-Fly Bar */}
                         <div className="flex flex-wrap items-center gap-2">
-                          <select
+                          <CatalogSelect
+                            items={catalog.loras}
                             value={draft.name}
-                            onChange={(e) => {
-                              const chosen = e.target.value;
+                            onChange={(chosen) => {
                               const ref = catalog.loras.find((l) => l.name === chosen);
                               setLoraDraft(sf.id, {
                                 name: chosen,
                                 strength: ref?.recommendedWeight ?? draft.strength,
                               });
                             }}
-                            className="flex-1 min-w-[160px] bg-[#0E0F12] border border-[#262A33] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
-                          >
-                            <option value="">Add subsequent LoRA from catalog…</option>
-                            {catalog.loras.map((l) => (
-                              <option key={l.name} value={l.name}>
-                                {l.title} ({l.name})
-                              </option>
-                            ))}
-                          </select>
+                            emptyLabel="Add subsequent LoRA from catalog…"
+                            className="flex-1 min-w-[160px]"
+                            selectClassName="bg-[#0E0F12] border border-[#262A33] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+                          />
                           <input
                             type="text"
                             value={draft.name}
