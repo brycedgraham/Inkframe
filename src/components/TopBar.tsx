@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Download, FileJson, Image as ImageIcon, RotateCcw, Upload, X } from 'lucide-react';
+import { Download, FileJson, FilePlus, Image as ImageIcon, RotateCcw, Upload, X } from 'lucide-react';
 import { useStudio, type NavTab } from '../store/StudioContext.tsx';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 
@@ -20,6 +20,7 @@ export function TopBar() {
     exportProjectJson,
     importProjectJson,
     resetDemoProject,
+    startBlankProject,
     showToast,
   } = useStudio();
   const [exportOpen, setExportOpen] = useState(false);
@@ -142,9 +143,9 @@ export function TopBar() {
             <div className="space-y-2.5">
               <button
                 type="button"
-                disabled={exportingPng}
+                disabled={exportingPng || !activePage}
                 onClick={handleExportCurrentPng}
-                className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left bg-[#1D2028] hover:bg-[#252934] border border-[#262A33] rounded-md transition-colors"
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left bg-[#1D2028] hover:bg-[#252934] border border-[#262A33] rounded-md transition-colors disabled:opacity-50"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <ImageIcon className="w-4 h-4 text-[#E5A93B] shrink-0" />
@@ -153,7 +154,9 @@ export function TopBar() {
                       Export Current Page as PNG
                     </div>
                     <div className="text-xs text-[#949BA8] truncate">
-                      Page {activePage.pageNumber} — {activePage.mode === 'storybook' ? '1800×1200 Spread' : '1200×1650 Comic'}
+                      {activePage
+                        ? `Page ${activePage.pageNumber} — ${activePage.mode === 'storybook' ? '1800×1200 Spread' : '1200×1650 Comic'}`
+                        : 'No page open'}
                     </div>
                   </div>
                 </div>
@@ -210,7 +213,18 @@ export function TopBar() {
                 />
               </div>
 
-              <div className="pt-2 border-t border-[#262A33] flex justify-end">
+              <div className="pt-2 border-t border-[#262A33] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startBlankProject();
+                    setExportOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-[#949BA8] hover:text-[#F3F4F6] transition-colors whitespace-nowrap"
+                >
+                  <FilePlus className="w-3.5 h-3.5" />
+                  New Blank Project
+                </button>
                 <button
                   type="button"
                   onClick={() => {

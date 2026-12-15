@@ -129,6 +129,17 @@ Your job is to collaborate conversationally with the creator and actively use yo
 4. Generate and place panel artwork via swarm_generate_image and studio_assign_asset_to_panel.
 5. Letter comics with speech bubbles and captions or compose storybook prose via studio_add_text_element.`;
 
+export const EMPTY_PROJECT: StudioProject = {
+  id: 'proj-untitled',
+  title: 'Untitled Project',
+  subtitle: '',
+  format: 'comic',
+  defaultStylePrompt: '',
+  systemPrompt: DEFAULT_SYSTEM_PROMPT_CLIENT,
+  updatedAt: new Date().toISOString(),
+  pages: [],
+};
+
 export const STARTER_PROJECT: StudioProject = {
   id: 'proj-clockwork-lantern',
   title: 'The Clockwork Lantern',

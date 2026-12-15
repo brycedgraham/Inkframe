@@ -99,12 +99,6 @@ function buildSystemInstruction(customSystemPrompt: string | undefined, snapshot
   const base = customSystemPrompt?.trim() || DEFAULT_DIRECTOR_SYSTEM_PROMPT;
   if (!snapshot) return base;
   const json = JSON.stringify(snapshot);
-  console.log(
-    `[director] snapshot sizes: base=${base.length} custom=${customSystemPrompt?.length ?? 0} ` +
-      `snapshotTotal=${json.length} pages=${snapshot.pages.length} ` +
-      `pagesJson=${JSON.stringify(snapshot.pages).length} workflows=${snapshot.workflows?.length ?? 0} ` +
-      `workflowsJson=${JSON.stringify(snapshot.workflows ?? []).length} assets=${snapshot.assets.length}`,
-  );
   return `${base}
 
 CURRENT INKFRAME WORKSPACE STATE (JSON):
@@ -162,10 +156,6 @@ async function runOpenAiLoop(
   const tools = getOpenAiTools();
 
   for (let step = 0; step < 8; step++) {
-    console.log(
-      `[director] step ${step}: system=${String(chatMessages[0].content).length} chars, ` +
-        `msgs=${chatMessages.length}, total=${JSON.stringify(chatMessages).length} chars`,
-    );
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -226,9 +216,6 @@ async function runOpenAiLoop(
         parsedArgs = {};
       }
       const outcome = await executeMcpTool(tc.function.name, parsedArgs, ctx);
-      console.log(
-        `[director] tool ${tc.function.name} args=${JSON.stringify(parsedArgs).length} result=${JSON.stringify(outcome.result).length} chars`,
-      );
       toolTraces.push({
         id: tc.id || `tc-${crypto.randomUUID().slice(0, 8)}`,
         name: tc.function.name,

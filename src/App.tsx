@@ -6,15 +6,26 @@ import { StudioWorkspace } from './components/StudioWorkspace.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { StudioProvider, useStudio } from './store/StudioContext.tsx';
 
+function EmptyProjectNote() {
+  return (
+    <div className="flex-1 flex items-center justify-center px-6">
+      <p className="max-w-md text-center text-sm text-[#949BA8]">
+        This project has no pages yet. Ask the Art Director to lay out a comic page or storybook
+        spread, or load a project JSON from the export menu.
+      </p>
+    </div>
+  );
+}
+
 function InkframeShell() {
-  const { activeTab, toastMessage } = useStudio();
+  const { activeTab, activePage, toastMessage } = useStudio();
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0E0F12] text-[#F3F4F6]">
       <TopBar />
 
-      {activeTab === 'studio' && <StudioWorkspace />}
-      {activeTab === 'canvas' && <CanvasWorkspace />}
+      {activeTab === 'studio' && (activePage ? <StudioWorkspace /> : <EmptyProjectNote />)}
+      {activeTab === 'canvas' && (activePage ? <CanvasWorkspace /> : <EmptyProjectNote />)}
       {activeTab === 'queue' && <QueueAssetsDashboard />}
       {activeTab === 'mcp' && <McpBridgeView />}
 

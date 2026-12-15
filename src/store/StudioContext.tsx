@@ -1,5 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { STARTER_ASSETS, STARTER_MESSAGES, STARTER_PROJECT } from '../data/starterProject.ts';
+import {
+  EMPTY_PROJECT,
+  STARTER_ASSETS,
+  STARTER_MESSAGES,
+  STARTER_PROJECT,
+} from '../data/starterProject.ts';
 import { createPageFromTemplate, getTemplateById } from '../shared/templates.ts';
 import {
   DEFAULT_WORKFLOW_PRESETS,
@@ -121,6 +126,7 @@ interface StudioContextValue {
   exportProjectJson: () => void;
   importProjectJson: (jsonText: string) => void;
   resetDemoProject: () => Promise<void>;
+  startBlankProject: () => Promise<void>;
   refreshServerState: () => Promise<void>;
 }
 
@@ -129,11 +135,11 @@ const StudioContext = createContext<StudioContextValue | null>(null);
 export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('studio');
-  const [project, setProject] = useState<StudioProject>(STARTER_PROJECT);
-  const [activePageId, setActivePageId] = useState<string>(STARTER_PROJECT.pages[0].id);
-  const [assets, setAssets] = useState<GeneratedAsset[]>(STARTER_ASSETS);
+  const [project, setProject] = useState<StudioProject>(EMPTY_PROJECT);
+  const [activePageId, setActivePageId] = useState<string>('');
+  const [assets, setAssets] = useState<GeneratedAsset[]>([]);
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
-  const [messages, setMessages] = useState<DirectorMessage[]>(STARTER_MESSAGES);
+  const [messages, setMessages] = useState<DirectorMessage[]>([]);
   const [isDirectorThinking, setIsDirectorThinking] = useState(false);
   const [directorError, setDirectorError] = useState<string | null>(null);
   const [directorDraftInput, setDirectorDraftInput] = useState('');
@@ -171,8 +177,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
             ? saved.activePageId
             : saved.project.pages[0].id,
         );
-        setAssets(saved.assets?.length ? saved.assets : STARTER_ASSETS);
-        setMessages(saved.messages?.length ? saved.messages : STARTER_MESSAGES);
+        setAssets(saved.assets ?? []);
+        setMessages(saved.messages ?? []);
         if (saved.preferredLlm) setPreferredLlm(saved.preferredLlm);
         if (saved.preferredImageProvider) setPreferredImageProvider(saved.preferredImageProvider);
         if (saved.workflows?.length) {
@@ -645,7 +651,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         loras: a.params.loras,
       })),
     };
-  }, [project, activePage.id, activeWorkflow.id, activeSubflow?.id, workflows, assets]);
+  }, [project, activePage?.id, activeWorkflow.id, activeSubflow?.id, workflows, assets]);
 
   const sendDirectorMessage = useCallback(
     async (text: string) => {
@@ -1037,6 +1043,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     showToast('Restored starter comic & storybook project.');
   }, [showToast]);
 
+  const startBlankProject = useCallback(async () => {
+    await clearPersistedState();
+    setProject(EMPTY_PROJECT);
+    setActivePageId('');
+    setAssets([]);
+    setMessages([]);
+    showToast('Started a blank project.');
+  }, [showToast]);
+
   const value: StudioContextValue = {
     activeTab,
     setActiveTab,
@@ -1102,6 +1117,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     exportProjectJson,
     importProjectJson,
     resetDemoProject,
+    startBlankProject,
     refreshServerState,
   };
 
