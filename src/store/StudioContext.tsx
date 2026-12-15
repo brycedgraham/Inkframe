@@ -36,7 +36,17 @@ import type {
   WorkspaceMutation,
   WorkspaceSnapshot,
 } from '../shared/types.ts';
-import { clearPersistedState, loadPersistedState, savePersistedState } from './studioDb.ts';
+import {
+  deleteAssetRemote,
+  fetchState,
+  importState,
+  postAsset,
+  putMessages,
+  putProject,
+  putSettings,
+  putWorkflows,
+} from './studioApi.ts';
+import { loadPersistedState } from './studioDb.ts';
 
 export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp' | 'simple';
 
@@ -168,6 +178,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const syncedAssetsRef = useRef<Map<string, GeneratedAsset>>(new Map());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -177,33 +188,44 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3200);
   }, []);
 
-  // Hydrate from IndexedDB on mount
+  // Hydrate from the SQLite-backed server store on mount; fall back to a one-time
+  // IndexedDB import for legacy sessions.
   useEffect(() => {
     let mounted = true;
-    loadPersistedState().then((saved) => {
     const hydrate = async () => {
-      if (!mounted) return;
-      if (saved && saved.project?.pages?.length) {
-        setProject(saved.project);
-        setActivePageId(
-          saved.project.pages.some((p) => p.id === saved.activePageId)
-            ? saved.activePageId
-            : saved.project.pages[0].id,
-        );
-        setAssets(saved.assets ?? []);
-        setMessages(saved.messages ?? []);
-        if (saved.preferredLlm) setPreferredLlm(saved.preferredLlm);
-        if (saved.preferredImageProvider) setPreferredImageProvider(saved.preferredImageProvider);
-        if (saved.workflows?.length) {
-          setWorkflows(saved.workflows);
-          const wf =
-            saved.workflows.find((w) => w.id === saved.activeWorkflowId) ?? saved.workflows[0];
-          setActiveWorkflowId(wf.id);
-          const sf =
-            wf.subflows.find((s) => s.id === saved.activeSubflowId) ?? wf.subflows[0] ?? null;
-          setActiveSubflowId(sf?.id ?? null);
+      let state = await fetchState();
+      if (state.empty) {
+        const legacy = await loadPersistedState();
+        if (legacy) {
+          await importState(legacy);
+          state = await fetchState();
         }
       }
+      if (!mounted) return;
+      if (state.project) {
+        setProject(state.project);
+        if (state.project.pages?.length) {
+          setActivePageId(
+            state.project.pages.some((p) => p.id === state.activePageId)
+              ? (state.activePageId as string)
+              : state.project.pages[0].id,
+          );
+        }
+      }
+      setAssets(state.assets ?? []);
+      setMessages(state.messages ?? []);
+      if (state.preferredLlm) setPreferredLlm(state.preferredLlm);
+      if (state.preferredImageProvider) setPreferredImageProvider(state.preferredImageProvider);
+      if (state.workflows.length) {
+        setWorkflows(state.workflows);
+        const wf =
+          state.workflows.find((w) => w.id === state.activeWorkflowId) ?? state.workflows[0];
+        setActiveWorkflowId(wf.id);
+        const sf =
+          wf.subflows.find((s) => s.id === state.activeSubflowId) ?? wf.subflows[0] ?? null;
+        setActiveSubflowId(sf?.id ?? null);
+      }
+      syncedAssetsRef.current = new Map((state.assets ?? []).map((a) => [a.id, a]));
       setHydrated(true);
     };
     void hydrate().catch(() => {
@@ -215,20 +237,17 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Persist to IndexedDB whenever core state changes
+  // Persist meta state (project, workflows, messages, prefs) to SQLite on change.
   useEffect(() => {
     if (!hydrated) return;
     const timer = window.setTimeout(() => {
-      void savePersistedState({
-        project,
-        activePageId,
-        assets,
-        messages,
+      void putProject(project);
+      void putWorkflows(workflows, activeWorkflowId, activeSubflowId);
+      void putMessages(messages);
+      void putSettings({
         preferredLlm,
         preferredImageProvider,
-        workflows,
-        activeWorkflowId,
-        activeSubflowId: activeSubflowId ?? undefined,
+        activePageId,
       });
     }, 350);
     return () => window.clearTimeout(timer);
@@ -236,7 +255,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     hydrated,
     project,
     activePageId,
-    assets,
     messages,
     preferredLlm,
     preferredImageProvider,
@@ -244,6 +262,22 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     activeWorkflowId,
     activeSubflowId,
   ]);
+
+  // Sync assets row-by-row: post added/changed, delete removed.
+  useEffect(() => {
+    if (!hydrated) return;
+    const synced = syncedAssetsRef.current;
+    const next = new Map<string, GeneratedAsset>();
+    for (const a of assets) {
+      next.set(a.id, a);
+      const prev = synced.get(a.id);
+      if (!prev || prev !== a) void postAsset(a);
+    }
+    for (const id of synced.keys()) {
+      if (!next.has(id)) void deleteAssetRemote(id);
+    }
+    syncedAssetsRef.current = next;
+  }, [assets, hydrated]);
 
   const mergeServerAssets = useCallback((incoming: GeneratedAsset[]) => {
     if (!incoming.length) return;
@@ -636,7 +670,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return {
       projectTitle: project.title,
       format: project.format,
-      activePageId: activePage.id,
+      activePageId: activePage?.id ?? '',
       activeWorkflowId: activeWorkflow.id,
       activeSubflowId: activeSubflow?.id,
       workflows,
@@ -1093,7 +1127,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetDemoProject = useCallback(async () => {
-    await clearPersistedState();
     setProject(STARTER_PROJECT);
     setActivePageId(STARTER_PROJECT.pages[0].id);
     setAssets(STARTER_ASSETS);
@@ -1102,7 +1135,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const startBlankProject = useCallback(async () => {
-    await clearPersistedState();
     setProject(EMPTY_PROJECT);
     setActivePageId('');
     setAssets([]);

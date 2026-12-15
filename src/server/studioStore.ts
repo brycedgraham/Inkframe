@@ -1,3 +1,241 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  DirectorMessage,
+  GeneratedAsset,
+  LlmProviderId,
+  ImageProviderId,
+  StudioProject,
+  WorkflowPreset,
+} from '../shared/types.ts';
+
+const DATA_DIR = path.join(process.cwd(), 'data');
+const DB_PATH = path.join(DATA_DIR, 'studio.db');
+const ASSETS_DIR = path.join(DATA_DIR, 'assets');
+export const THUMBS_DIR = path.join(DATA_DIR, 'thumbs');
+
+fs.mkdirSync(ASSETS_DIR, { recursive: true });
+fs.mkdirSync(THUMBS_DIR, { recursive: true });
+
+const db = new DatabaseSync(DB_PATH);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    data TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    architecture TEXT NOT NULL,
+    description TEXT NOT NULL,
+    base_config TEXT NOT NULL,
+    subflows TEXT NOT NULL,
+    sort INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS assets (
+    id TEXT PRIMARY KEY,
+    job_id TEXT,
+    title TEXT NOT NULL,
+    path TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    params TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    favorite INTEGER NOT NULL,
+    tags TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tool_calls TEXT,
+    created_asset_ids TEXT,
+    provider_used TEXT,
+    timestamp TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+`);
+
+function tx(fn: () => void): void {
+  db.exec('BEGIN');
+  try {
+    fn();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+const qAllProjects = db.prepare('SELECT id, data FROM projects ORDER BY updated_at DESC');
+const qWorkflows = db.prepare('SELECT * FROM workflows ORDER BY sort ASC');
+const qAssets = db.prepare('SELECT * FROM assets ORDER BY created_at DESC');
+const qMessages = db.prepare('SELECT * FROM messages ORDER BY timestamp ASC');
+const qSettings = db.prepare('SELECT key, value FROM settings');
+const qAssetPath = db.prepare('SELECT path, mime FROM assets WHERE id = ?');
+
+const upProject = db.prepare(
+  'INSERT INTO projects (id, title, data, updated_at) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET title = excluded.title, data = excluded.data, updated_at = excluded.updated_at',
+);
+const delWorkflows = db.prepare('DELETE FROM workflows');
+const upWorkflow = db.prepare(
+  'INSERT INTO workflows (id, name, architecture, description, base_config, subflows, sort) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET name = excluded.name, architecture = excluded.architecture, ' +
+    'description = excluded.description, base_config = excluded.base_config, subflows = excluded.subflows, sort = excluded.sort',
+);
+const upAsset = db.prepare(
+  'INSERT INTO assets (id, job_id, title, path, mime, prompt, params, provider, favorite, tags, created_at) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET job_id = excluded.job_id, title = excluded.title, path = excluded.path, ' +
+    'mime = excluded.mime, prompt = excluded.prompt, params = excluded.params, provider = excluded.provider, ' +
+    'favorite = excluded.favorite, tags = excluded.tags, created_at = excluded.created_at',
+);
+const delAsset = db.prepare('DELETE FROM assets WHERE id = ?');
+const delMessages = db.prepare('DELETE FROM messages');
+const upMessage = db.prepare(
+  'INSERT INTO messages (id, role, content, tool_calls, created_asset_ids, provider_used, timestamp) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET role = excluded.role, content = excluded.content, tool_calls = excluded.tool_calls, ' +
+    'created_asset_ids = excluded.created_asset_ids, provider_used = excluded.provider_used, timestamp = excluded.timestamp',
+);
+const upSetting = db.prepare(
+  'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+);
+
+function decodeDataUrl(dataUrl: string): { mime: string; buf: Buffer } {
+  const m = /^data:([^;]+);base64,(.*)$/.exec(dataUrl);
+  if (!m) throw new Error('Invalid data URL');
+  return { mime: m[1], buf: Buffer.from(m[2], 'base64') };
+}
+
+function writeAssetFile(id: string, dataUrl: string): { relPath: string; mime: string } {
+  const { mime, buf } = decodeDataUrl(dataUrl);
+  const ext = mime.split('/')[1] || 'png';
+  const relPath = path.join(ASSETS_DIR, `${id}.${ext}`);
+  fs.writeFileSync(relPath, buf);
+  return { relPath, mime };
+}
+
+export function getAssetFile(id: string): { absPath: string; mime: string } | null {
+  const row = qAssetPath.get(id) as { path: string; mime: string } | undefined;
+  if (!row) return null;
+  const absPath = path.join(DATA_DIR, row.path);
+  if (!fs.existsSync(absPath)) return null;
+  return { absPath, mime: row.mime };
+}
+
+export interface ServerState {
+  empty: boolean;
+  project: StudioProject | null;
+  workflows: WorkflowPreset[];
+  activeWorkflowId: string | null;
+  activeSubflowId: string | null;
+  activePageId: string | null;
+  assets: GeneratedAsset[];
+  messages: DirectorMessage[];
+  preferredLlm: LlmProviderId | null;
+  preferredImageProvider: ImageProviderId | null;
+}
+
+export function getState(): ServerState {
+  const settings = new Map<string, string>();
+  for (const row of qSettings.all() as { key: string; value: string }[]) settings.set(row.key, row.value);
+
+  const projectRows = qAllProjects.all() as { id: string; data: string }[];
+  const project = projectRows.length ? (JSON.parse(projectRows[0].data) as StudioProject) : null;
+
+  const workflows = (qWorkflows.all() as Record<string, unknown>[]).map((r) => ({
+    id: r.id as string,
+    name: r.name as string,
+    architecture: r.architecture as string,
+    description: r.description as string,
+    baseConfig: JSON.parse(r.base_config as string),
+    subflows: JSON.parse(r.subflows as string),
+  })) as WorkflowPreset[];
+
+  const assets = (qAssets.all() as Record<string, unknown>[]).map((r) => ({
+    id: r.id as string,
+    jobId: (r.job_id as string) ?? undefined,
+    title: r.title as string,
+    prompt: r.prompt as string,
+    params: JSON.parse(r.params as string),
+    provider: r.provider as GeneratedAsset['provider'],
+    favorite: Boolean(r.favorite),
+    tags: JSON.parse(r.tags as string) as string[],
+    createdAt: r.created_at as string,
+  })) as GeneratedAsset[];
+
+  const messages = (qMessages.all() as Record<string, unknown>[]).map((r) => ({
+    id: r.id as string,
+    role: r.role as DirectorMessage['role'],
+    content: r.content as string,
+    toolCalls: r.tool_calls ? (JSON.parse(r.tool_calls as string)) : undefined,
+    createdAssetIds: r.created_asset_ids ? (JSON.parse(r.created_asset_ids as string)) : undefined,
+    providerUsed: (r.provider_used as string) ?? undefined,
+    timestamp: r.timestamp as string,
+  })) as DirectorMessage[];
+
+  const empty = !projectRows.length && !workflows.length && !assets.length && !messages.length;
+
+  return {
+    empty,
+    project,
+    workflows,
+    activeWorkflowId: settings.get('activeWorkflowId') ?? null,
+    activeSubflowId: settings.get('activeSubflowId') ?? null,
+    activePageId: settings.get('activePageId') ?? null,
+    assets,
+    messages,
+    preferredLlm: (settings.get('preferredLlm') as LlmProviderId) ?? null,
+    preferredImageProvider: (settings.get('preferredImageProvider') as ImageProviderId) ?? null,
+  };
+}
+
+export function saveProject(project: StudioProject): void {
+  upProject.run(project.id, project.title, JSON.stringify(project), new Date().toISOString());
+}
+
+function writeWorkflows(
+  workflows: WorkflowPreset[],
+  activeWorkflowId: string | null,
+  activeSubflowId: string | null,
+): void {
+  delWorkflows.run();
+  workflows.forEach((w, i) =>
+    upWorkflow.run(
+      w.id,
+      w.name,
+      w.architecture,
+      w.description,
+      JSON.stringify(w.baseConfig),
+      JSON.stringify(w.subflows),
+      i,
+    ),
+  );
+  if (activeWorkflowId) upSetting.run('activeWorkflowId', activeWorkflowId);
+  if (activeSubflowId) upSetting.run('activeSubflowId', activeSubflowId);
+}
+
+export function saveWorkflows(
+  workflows: WorkflowPreset[],
+  activeWorkflowId: string | null,
+  activeSubflowId: string | null,
+): void {
+  tx(() => writeWorkflows(workflows, activeWorkflowId, activeSubflowId));
+}
+
+export function saveAssets(assets: GeneratedAsset[]): void {
+  for (const a of assets) {
     // Assets hydrated from the server carry no dataUrl; keep their stored
     // path/mime instead of clobbering with a guessed .png. Starter assets use
     // bundled /src/... URLs, which are not data: URLs — skip the file write.
@@ -5,3 +243,76 @@
     let relPath = existing?.path ?? path.join('assets', `${a.id}.png`);
     let mime = existing?.mime ?? 'image/png';
     if (a.dataUrl?.startsWith('data:')) {
+      const written = writeAssetFile(a.id, a.dataUrl);
+      relPath = path.join('assets', path.basename(written.relPath));
+      mime = written.mime;
+    }
+    upAsset.run(
+      a.id,
+      a.jobId ?? null,
+      a.title,
+      relPath,
+      mime,
+      a.prompt,
+      JSON.stringify(a.params),
+      a.provider,
+      a.favorite ? 1 : 0,
+      JSON.stringify(a.tags),
+      a.createdAt,
+    );
+  }
+}
+
+export function deleteAsset(id: string): void {
+  const row = qAssetPath.get(id) as { path: string } | null;
+  delAsset.run(id);
+  if (row) {
+    const abs = path.join(DATA_DIR, row.path);
+    if (fs.existsSync(abs)) fs.unlinkSync(abs);
+  }
+}
+
+function writeMessages(messages: DirectorMessage[]): void {
+  delMessages.run();
+  for (const m of messages)
+    upMessage.run(
+      m.id,
+      m.role,
+      m.content,
+      m.toolCalls ? JSON.stringify(m.toolCalls) : null,
+      m.createdAssetIds ? JSON.stringify(m.createdAssetIds) : null,
+      m.providerUsed ?? null,
+      m.timestamp,
+    );
+}
+
+export function saveMessages(messages: DirectorMessage[]): void {
+  tx(() => writeMessages(messages));
+}
+
+export function setSetting(key: string, value: string): void {
+  upSetting.run(key, value);
+}
+
+export function importState(state: {
+  project?: StudioProject | null;
+  workflows?: WorkflowPreset[];
+  activeWorkflowId?: string | null;
+  activeSubflowId?: string | null;
+  activePageId?: string | null;
+  assets?: GeneratedAsset[];
+  messages?: DirectorMessage[];
+  preferredLlm?: LlmProviderId | null;
+  preferredImageProvider?: ImageProviderId | null;
+}): void {
+  tx(() => {
+    if (state.project) saveProject(state.project);
+    if (state.workflows?.length)
+      writeWorkflows(state.workflows, state.activeWorkflowId ?? null, state.activeSubflowId ?? null);
+    if (state.assets?.length) saveAssets(state.assets);
+    if (state.messages?.length) writeMessages(state.messages);
+    if (state.preferredLlm) upSetting.run('preferredLlm', state.preferredLlm);
+    if (state.preferredImageProvider) upSetting.run('preferredImageProvider', state.preferredImageProvider);
+    if (state.activePageId) upSetting.run('activePageId', state.activePageId);
+  });
+}

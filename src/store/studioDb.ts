@@ -7,6 +7,8 @@ import type {
   WorkflowPreset,
 } from '../shared/types.ts';
 
+// Legacy IndexedDB store, kept only for the one-time migration into the
+// SQLite-backed server store (see StudioContext hydration).
 const DB_NAME = 'inkframe_studio_db';
 const STORE_NAME = 'workspace';
 const DB_VERSION = 1;
@@ -25,59 +27,30 @@ export interface PersistedStudioState {
 }
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  const { promise, resolve, reject } = Promise.withResolvers<IDBDatabase>();
+  const req = indexedDB.open(DB_NAME, DB_VERSION);
+  req.onupgradeneeded = () => {
+    const db = req.result;
+    if (!db.objectStoreNames.contains(STORE_NAME)) {
+      db.createObjectStore(STORE_NAME);
+    }
+  };
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+  return promise;
 }
 
 export async function loadPersistedState(): Promise<PersistedStudioState | null> {
   try {
     const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const getReq = store.get(RECORD_KEY);
-      getReq.onsuccess = () => resolve((getReq.result as PersistedStudioState) ?? null);
-      getReq.onerror = () => reject(getReq.error);
-    });
+    const { promise, resolve, reject } = Promise.withResolvers<PersistedStudioState | null>();
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const getReq = store.get(RECORD_KEY);
+    getReq.onsuccess = () => resolve((getReq.result as PersistedStudioState) ?? null);
+    getReq.onerror = () => reject(getReq.error);
+    return await promise;
   } catch {
     return null;
-  }
-}
-
-export async function savePersistedState(state: PersistedStudioState): Promise<void> {
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const putReq = store.put(state, RECORD_KEY);
-      putReq.onsuccess = () => resolve();
-      putReq.onerror = () => reject(putReq.error);
-    });
-  } catch {
-    // Ignore storage quota errors gracefully
-  }
-}
-
-export async function clearPersistedState(): Promise<void> {
-  try {
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(RECORD_KEY);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // Ignore
   }
 }

@@ -1,0 +1,79 @@
+import type {
+  DirectorMessage,
+  GeneratedAsset,
+  ImageProviderId,
+  LlmProviderId,
+  StudioProject,
+  WorkflowPreset,
+} from '../shared/types.ts';
+
+export interface ServerState {
+  empty: boolean;
+  project: StudioProject | null;
+  workflows: WorkflowPreset[];
+  activeWorkflowId: string | null;
+  activeSubflowId: string | null;
+  activePageId: string | null;
+  assets: GeneratedAsset[];
+  messages: DirectorMessage[];
+  preferredLlm: LlmProviderId | null;
+  preferredImageProvider: ImageProviderId | null;
+}
+
+const json = (r: Response) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)));
+
+export const fetchState = (): Promise<ServerState> => fetch('/api/state').then(json);
+
+export const putProject = (project: StudioProject) =>
+  fetch('/api/project', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project }),
+  }).then(json);
+
+export const putWorkflows = (
+  workflows: WorkflowPreset[],
+  activeWorkflowId: string | null,
+  activeSubflowId: string | null,
+) =>
+  fetch('/api/workflows', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workflows, activeWorkflowId, activeSubflowId }),
+  }).then(json);
+
+export const postAsset = (asset: GeneratedAsset) =>
+  fetch('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ asset }),
+  }).then(json);
+
+export const deleteAssetRemote = (id: string) =>
+  fetch(`/api/assets/${id}`, { method: 'DELETE' }).then(json);
+
+export const putMessages = (messages: DirectorMessage[]) =>
+  fetch('/api/messages', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages }),
+  }).then(json);
+
+export const putSettings = (settings: Record<string, string>) =>
+  fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  }).then(json);
+
+export const importState = (state: unknown) =>
+  fetch('/api/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(state),
+  }).then(json);
+
+export const assetFileUrl = (id: string) => `/api/assets/${id}/file`;
+export const assetThumbUrl = (id: string) => `/api/assets/${id}/thumb`;
+export const assetSrc = (a: GeneratedAsset) => a.dataUrl ?? assetFileUrl(a.id);
+export const assetThumbSrc = (a: GeneratedAsset) => a.dataUrl ?? assetThumbUrl(a.id);

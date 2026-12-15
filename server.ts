@@ -2,12 +2,25 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { DEFAULT_DIRECTOR_SYSTEM_PROMPT, runDirectorTurn } from './src/server/directorAgent.ts';
 import { handleMcpJsonRpc, getMcpLogs, MCP_TOOLS } from './src/server/mcpServer.ts';
 import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
 import { queueManager } from './src/server/queueManager.ts';
+import {
+  deleteAsset,
+  getAssetFile,
+  getState,
+  importState,
+  saveAssets,
+  saveMessages,
+  saveProject,
+  saveWorkflows,
+  setSetting,
+  THUMBS_DIR,
+} from './src/server/studioStore.ts';
 import { swarmuiClient } from './src/server/swarmuiClient.ts';
 import type {
   DirectorTurnEvent,
@@ -19,9 +32,26 @@ import type {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function sendImage(
+  res: express.Response,
+  absPath: string,
+  mime: string,
+  mtimeMs: number,
+  etagId: string,
+) {
+  const etag = `"${etagId}-${mtimeMs}"`;
+  if (res.req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('ETag', etag);
   const stream = fs.createReadStream(absPath);
   stream.on('error', () => res.destroy());
   stream.pipe(res);
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
@@ -215,7 +245,94 @@ async function startServer() {
     res.json({ files: getPythonBridgeFiles() });
   });
 
-  // 7. Vite Dev Middleware or Production Static Files
+  // 7. SQLite-backed studio persistence (projects, workflows, assets, messages, settings)
+  app.get('/api/state', (_req, res) => {
+    res.json(getState());
+  });
+
+  app.put('/api/project', (req, res) => {
+    const body = req.body as { project?: unknown };
+    if (!body.project) return void res.status(400).json({ error: 'project required' });
+    saveProject(body.project as Parameters<typeof saveProject>[0]);
+    res.json({ ok: true });
+  });
+
+  app.put('/api/workflows', (req, res) => {
+    const body = req.body as {
+      workflows?: unknown;
+      activeWorkflowId?: string | null;
+      activeSubflowId?: string | null;
+    };
+    if (!Array.isArray(body.workflows)) return void res.status(400).json({ error: 'workflows required' });
+    saveWorkflows(
+      body.workflows as Parameters<typeof saveWorkflows>[0],
+      body.activeWorkflowId ?? null,
+      body.activeSubflowId ?? null,
+    );
+    res.json({ ok: true });
+  });
+
+  app.post('/api/assets', (req, res) => {
+    const body = req.body as { asset?: unknown };
+    if (!body.asset) return void res.status(400).json({ error: 'asset required' });
+    saveAssets([body.asset as Parameters<typeof saveAssets>[0][0]]);
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/assets/:id', (req, res) => {
+    deleteAsset(req.params.id);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/assets/:id/file', (req, res) => {
+    const asset = getAssetFile(req.params.id);
+    if (!asset) {
+      res.status(404).json({ error: 'Asset not found.' });
+      return;
+    }
+    sendImage(res, asset.absPath, asset.mime, fs.statSync(asset.absPath).mtimeMs, req.params.id);
+  });
+
+  app.get('/api/assets/:id/thumb', async (req, res) => {
+    const asset = getAssetFile(req.params.id);
+    if (!asset) {
+      res.status(404).json({ error: 'Asset not found.' });
+      return;
+    }
+    const thumbPath = path.join(THUMBS_DIR, `${req.params.id}.jpg`);
+    try {
+      const srcMtime = fs.statSync(asset.absPath).mtimeMs;
+      if (!fs.existsSync(thumbPath) || fs.statSync(thumbPath).mtimeMs < srcMtime) {
+        await sharp(asset.absPath)
+          .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 78 })
+          .toFile(thumbPath);
+      }
+      sendImage(res, thumbPath, 'image/jpeg', fs.statSync(thumbPath).mtimeMs, req.params.id);
+    } catch {
+      res.status(500).json({ error: 'Thumbnail generation failed.' });
+    }
+  });
+
+  app.put('/api/messages', (req, res) => {
+    const body = req.body as { messages?: unknown };
+    if (!Array.isArray(body.messages)) return void res.status(400).json({ error: 'messages required' });
+    saveMessages(body.messages as Parameters<typeof saveMessages>[0]);
+    res.json({ ok: true });
+  });
+
+  app.put('/api/settings', (req, res) => {
+    const body = req.body as Record<string, string>;
+    for (const [k, v] of Object.entries(body)) if (typeof v === 'string') setSetting(k, v);
+    res.json({ ok: true });
+  });
+
+  app.post('/api/import', (req, res) => {
+    importState(req.body as Parameters<typeof importState>[0]);
+    res.json({ ok: true });
+  });
+
+  // 8. Vite Dev Middleware or Production Static Files
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
@@ -236,7 +353,7 @@ async function startServer() {
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
+  const port = Number(process.env.PORT) || 3001;
   app.listen(port, '0.0.0.0', () => {
     console.log(`Inkframe Studio listening on http://0.0.0.0:${port}`);
   });

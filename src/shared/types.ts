@@ -46,7 +46,7 @@ export interface GeneratedAsset {
   id: string;
   jobId?: string;
   title: string;
-  dataUrl: string;
+  dataUrl?: string;
   prompt: string;
   params: GenerationParams;
   provider: Exclude<ImageProviderId, 'auto'> | 'starter';
