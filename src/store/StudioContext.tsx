@@ -38,7 +38,7 @@ import type {
 } from '../shared/types.ts';
 import { clearPersistedState, loadPersistedState, savePersistedState } from './studioDb.ts';
 
-export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp';
+export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp' | 'simple';
 
 interface SwarmCatalogState {
   models: SwarmModelItem[];
@@ -709,6 +709,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         }
 
         let doneReceived = false;
+        let errorReceived = false;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = '';
@@ -742,6 +743,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
                 setMessages((prev) => [...prev, assistantMsg]);
                 setLiveEvents([]);
               } else if (ev.type === 'error') {
+                errorReceived = true;
                 setDirectorError(ev.message);
               } else {
                 setLiveEvents((prev) => [...prev, ev]);
@@ -749,7 +751,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
             }
           }
         }
-        if (!doneReceived) {
+        if (!doneReceived && !errorReceived) {
           throw new Error('Director stream ended before the turn completed.');
         }
 

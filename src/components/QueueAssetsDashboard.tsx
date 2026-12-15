@@ -106,6 +106,9 @@ export function QueueAssetsDashboard() {
     });
   }, [assets, assetFilter, placedAssetIds, searchQuery]);
 
+  // Resolve by id so prepends/deletes while the viewer is open can't shift it.
+  const viewerIndex = viewerId === null ? -1 : filteredAssets.findIndex((a) => a.id === viewerId);
+
   const runningCount = jobs.filter((j) => j.status === 'running').length;
   const queuedCount = jobs.filter((j) => j.status === 'queued').length;
   const completedCount = jobs.filter((j) => j.status === 'completed').length;

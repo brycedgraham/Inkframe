@@ -2,6 +2,7 @@ import React from 'react';
 import { CanvasWorkspace } from './components/CanvasWorkspace.tsx';
 import { McpBridgeView } from './components/McpBridgeView.tsx';
 import { QueueAssetsDashboard } from './components/QueueAssetsDashboard.tsx';
+import { SimpleChat } from './components/SimpleChat.tsx';
 import { StudioWorkspace } from './components/StudioWorkspace.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { StudioProvider, useStudio } from './store/StudioContext.tsx';
@@ -28,6 +29,7 @@ function InkframeShell() {
       {activeTab === 'canvas' && (activePage ? <CanvasWorkspace /> : <EmptyProjectNote />)}
       {activeTab === 'queue' && <QueueAssetsDashboard />}
       {activeTab === 'mcp' && <McpBridgeView />}
+      {activeTab === 'simple' && <SimpleChat />}
 
       {toastMessage && (
         <div

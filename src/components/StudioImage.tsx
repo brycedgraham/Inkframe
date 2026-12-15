@@ -7,9 +7,10 @@ interface StudioImageProps {
   className?: string;
   style?: React.CSSProperties;
   fallbackTitle?: string;
+  onRetry?: () => void;
 }
 
-export function StudioImage({ src, alt, className = '', style, fallbackTitle }: StudioImageProps) {
+export function StudioImage({ src, alt, className = '', style, fallbackTitle, onRetry }: StudioImageProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
@@ -31,7 +32,10 @@ export function StudioImage({ src, alt, className = '', style, fallbackTitle }: 
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => {
+        setFailed(true);
+        onRetry?.();
+      }}
       className={className}
       style={style}
       draggable={false}

@@ -4,6 +4,7 @@ import { useStudio, type NavTab } from '../store/StudioContext.tsx';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
+  { id: 'simple', label: 'Simple' },
   { id: 'studio', label: 'Studio' },
   { id: 'canvas', label: 'Page Canvas' },
   { id: 'queue', label: 'Queue & Assets' },

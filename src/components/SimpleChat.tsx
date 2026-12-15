@@ -1,0 +1,310 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Loader2, Send, Trash2 } from 'lucide-react';
+import { StudioImage } from './StudioImage.tsx';
+import { assetFileUrl, assetThumbUrl } from '../store/studioApi.ts';
+import { useStudio } from '../store/StudioContext.tsx';
+import type {
+  DirectorMessage,
+  DirectorTurnEvent,
+  GeneratedAsset,
+  GenerationJob,
+  WorkspaceMutation,
+} from '../shared/types.ts';
+
+const SIMPLE_SYSTEM_PROMPT = `You are the Image Generator inside Inkframe's Simple mode — a minimal, mobile-friendly chat for generating and iterating on single images. There is no comic page, panel grid, or layout here: never create or update pages, panels, or text elements, and never mention the canvas.
+
+Your job:
+1. Turn the user's request into a generation via swarm_generate_image. Choose model, LoRAs & weights, CFG, steps, sampler/scheduler, and seed; respect the active workflow's defaults unless the user asks to override them.
+2. Iterate on request: refine the prompt, or reuse the previous asset's seed and params for continuity. For targeted edits to an existing image, use the SwarmUI object/segment syntax below (pass initimage for inpaints on the existing image).
+3. Review what you generated: after each generation you can see the image. If it misses the request, apply exactly ONE fix (re-roll seed, patch prompt, or inpaint the defect) — at most 2 refinement attempts per asset.
+
+Rules:
+- Act immediately with your tools rather than only describing what you would do.
+- Keep replies short: what you generated or changed, and the key params (model, LoRAs, CFG, steps, seed).
+- If a provider errors (SwarmUI or OpenAI not configured), say so plainly and suggest configuring the server key.
+
+## SwarmUI Object, Region, and Segment Syntax
+Tags go directly inside the \`prompt\` string; text after a tag applies to that tag's scope. Coordinates (\`x,y,w,h\`) are normalized 0.0–1.0 from the top-left.
+- \`<object:x,y,w,h,strength,strength2> prompt\` — spatial composition plus an automatic inpaint pass on that box; best for distinct subjects. Keep strength2 moderate (0.4–0.6). Supports \`<lora:name:weight>\` in the inpaint phase.
+- \`<region:x,y,w,h,strength> prompt\` — alternate prompt for a rectangular area, no inpaint. \`<region:background> prompt\` targets everything else.
+- \`<segment:target,creativity,threshold> prompt\` — auto-mask inpaint pass (CLIPSeg text target like \`face\`, or \`yolo-model.pt\`). Creativity 0.2–0.4 for subtle refinement, 0.8–1.0 for full replacement. To inpaint an existing image, pass \`initimage\` with \`initimagecreativity\` 0.3–0.4 and include the segment tag.`;
+
+const STORAGE_KEY = 'inkframe-simple-messages';
+const MAX_PERSISTED = 60;
+
+const STARTERS = [
+  'Generate an image of Squirtle and Pikachu',
+  'Iterate and give Squirtle sunglasses with the swarm object tool',
+  'A neon-lit cyberpunk alley in the rain, cinematic',
+];
+
+/**
+ * Thumb endpoint can 404 for a moment right after a turn finishes (the asset
+ * row is posted client-side a beat later). StudioImage latches its fallback on
+ * the first error, so retry a couple of times with a cache-busted URL.
+ */
+function SimpleAssetImage({ id, title }: { id: string; title: string }) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <StudioImage
+      key={attempt}
+      src={attempt === 0 ? assetThumbUrl(id) : `${assetThumbUrl(id)}?r=${attempt}`}
+      alt={title}
+      className="w-full max-h-[70vh] object-contain bg-[#0E0F12]"
+      onRetry={() => {
+        if (attempt < 2) window.setTimeout(() => setAttempt((a) => a + 1), 1000);
+      }}
+    />
+  );
+}
+
+function loadMessages(): DirectorMessage[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as DirectorMessage[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function SimpleChat() {
+  const { assetsById, preferredLlm, preferredImageProvider, applyExternalMutations } = useStudio();
+  const [messages, setMessages] = useState<DirectorMessage[]>(loadMessages);
+  const [input, setInput] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [activity, setActivity] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_PERSISTED)));
+  }, [messages]);
+
+  useEffect(() => {
+    feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
+  }, [messages.length, thinking, activity]);
+
+  const send = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || thinking) return;
+
+    const userMsg: DirectorMessage = {
+      id: `msg-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      timestamp: new Date().toISOString(),
+    };
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    setInput('');
+    setError(null);
+    setActivity(null);
+    setThinking(true);
+
+    try {
+      const res = await fetch('/api/director/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({
+          messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
+          systemPrompt: SIMPLE_SYSTEM_PROMPT,
+          preferredLlm,
+          preferredImageProvider,
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        const body = await res.text().catch(() => '');
+        let message = `Request failed (${res.status}).`;
+        try {
+          message = (JSON.parse(body).error as string) || message;
+        } catch {
+          // keep default
+        }
+        throw new Error(message);
+      }
+
+      let doneReceived = false;
+      let errorReceived = false;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buf.indexOf('\n\n')) !== -1) {
+          const chunk = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          for (const line of chunk.split('\n')) {
+            if (!line.startsWith('data: ')) continue;
+            const ev = JSON.parse(line.slice(6)) as DirectorTurnEvent;
+            if (ev.type === 'done') {
+              doneReceived = true;
+              applyExternalMutations(
+                (ev.result.mutations ?? []) as WorkspaceMutation[],
+                (ev.result.createdJobs ?? []) as GenerationJob[],
+                (ev.result.createdAssets ?? []) as GeneratedAsset[],
+              );
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: `msg-${Date.now()}-ai`,
+                  role: 'assistant',
+                  content: ev.result.reply || 'Done.',
+                  createdAssetIds: (ev.result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
+                  providerUsed: ev.result.providerUsed,
+                  timestamp: new Date().toISOString(),
+                },
+              ]);
+            } else if (ev.type === 'error') {
+              errorReceived = true;
+              setError(ev.message);
+            } else if (ev.type === 'tool_start') {
+              setActivity(`Running ${ev.name}…`);
+            } else if (ev.type === 'tool_end') {
+              setActivity(null);
+            }
+          }
+        }
+      }
+      if (!doneReceived && !errorReceived) {
+        throw new Error('Stream ended before the turn completed.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reach the image generator.');
+    } finally {
+      setThinking(false);
+      setActivity(null);
+    }
+  };
+
+  return (
+    <section className="flex-1 min-h-0 flex flex-col bg-[#0E0F12]">
+      <div ref={feedRef} className="flex-1 overflow-y-auto px-4 py-5">
+        <div className="max-w-2xl mx-auto space-y-5">
+          {messages.length === 0 && !thinking && (
+            <div className="pt-8 space-y-3">
+              <p className="text-sm text-[#949BA8] text-center">
+                Simple mode: chat to generate images. No panels, no layout — just pictures.
+              </p>
+              <div className="space-y-2">
+                {STARTERS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => void send(prompt)}
+                    className="w-full text-left p-3.5 rounded-lg bg-[#16181D] hover:bg-[#1D2028] border border-[#262A33] text-sm text-[#D1D5DB] transition-colors"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {messages.map((msg) => {
+            const isUser = msg.role === 'user';
+            return (
+              <article key={msg.id} className={isUser ? 'pl-8' : ''}>
+                <div
+                  className={`rounded-xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    isUser
+                      ? 'bg-[#1D2028] border border-[#2F3542] text-[#F3F4F6]'
+                      : 'bg-[#16181D] border border-[#262A33] text-[#E5E7EB]'
+                  }`}
+                >
+                  {msg.content}
+                </div>
+                {msg.createdAssetIds && msg.createdAssetIds.length > 0 && (
+                  <div className="mt-2.5 space-y-2.5">
+                    {msg.createdAssetIds.map((aid) => {
+                      const asset = assetsById.get(aid);
+                      if (!asset) return null;
+                      return (
+                        <a
+                          key={aid}
+                          href={assetFileUrl(aid)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block border border-[#262A33] rounded-xl overflow-hidden bg-[#16181D]"
+                        >
+                          <SimpleAssetImage id={aid} title={asset.title} />
+                          <div className="px-3 py-2 text-[11px] font-mono tabular-nums text-[#949BA8] truncate">
+                            {asset.title} · CFG {asset.params.cfgScale} · {asset.params.steps}st ·
+                            seed {asset.params.seed}
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {thinking && (
+            <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#16181D] border border-[#262A33] text-xs text-[#949BA8]">
+              <Loader2 className="w-4 h-4 text-[#E5A93B] animate-spin shrink-0" />
+              <span>{activity ?? 'Generating…'}</span>
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="px-4 py-3 rounded-xl bg-[#DC2626]/10 border border-[#DC2626]/40 text-xs text-[#FCA5A5]"
+            >
+              {error}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(input);
+        }}
+        className="shrink-0 border-t border-[#262A33] bg-[#16181D] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      >
+        <div className="max-w-2xl mx-auto flex items-end gap-2.5 bg-[#0E0F12] border border-[#262A33] focus-within:border-[#E5A93B] rounded-xl p-2 transition-colors">
+          <textarea
+            rows={1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void send(input);
+              }
+            }}
+            placeholder="Describe an image, or ask for an edit…"
+            className="flex-1 bg-transparent text-sm text-[#F3F4F6] placeholder-[#6B7280] outline-none resize-none leading-relaxed py-1.5"
+          />
+          <button
+            type="submit"
+            disabled={thinking || !input.trim()}
+            aria-label="Send"
+            className="p-2.5 bg-[#E5A93B] hover:bg-[#F0B84E] disabled:opacity-40 text-[#0E0F12] rounded-lg transition-colors shrink-0"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMessages([])}
+              aria-label="Clear chat"
+              className="p-2.5 text-[#949BA8] hover:text-[#F3F4F6] rounded-lg hover:bg-[#1D2028] transition-colors shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}
