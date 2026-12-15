@@ -98,10 +98,17 @@ function getOpenAiTools() {
 function buildSystemInstruction(customSystemPrompt: string | undefined, snapshot?: WorkspaceSnapshot): string {
   const base = customSystemPrompt?.trim() || DEFAULT_DIRECTOR_SYSTEM_PROMPT;
   if (!snapshot) return base;
+  const json = JSON.stringify(snapshot);
+  console.log(
+    `[director] snapshot sizes: base=${base.length} custom=${customSystemPrompt?.length ?? 0} ` +
+      `snapshotTotal=${json.length} pages=${snapshot.pages.length} ` +
+      `pagesJson=${JSON.stringify(snapshot.pages).length} workflows=${snapshot.workflows?.length ?? 0} ` +
+      `workflowsJson=${JSON.stringify(snapshot.workflows ?? []).length} assets=${snapshot.assets.length}`,
+  );
   return `${base}
 
 CURRENT INKFRAME WORKSPACE STATE (JSON):
-${JSON.stringify(snapshot, null, 2)}`;
+${json}`;
 }
 
 function getOpenAiBaseUrl(): string {
@@ -155,6 +162,10 @@ async function runOpenAiLoop(
   const tools = getOpenAiTools();
 
   for (let step = 0; step < 8; step++) {
+    console.log(
+      `[director] step ${step}: system=${String(chatMessages[0].content).length} chars, ` +
+        `msgs=${chatMessages.length}, total=${JSON.stringify(chatMessages).length} chars`,
+    );
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -215,6 +226,9 @@ async function runOpenAiLoop(
         parsedArgs = {};
       }
       const outcome = await executeMcpTool(tc.function.name, parsedArgs, ctx);
+      console.log(
+        `[director] tool ${tc.function.name} args=${JSON.stringify(parsedArgs).length} result=${JSON.stringify(outcome.result).length} chars`,
+      );
       toolTraces.push({
         id: tc.id || `tc-${crypto.randomUUID().slice(0, 8)}`,
         name: tc.function.name,
@@ -223,10 +237,14 @@ async function runOpenAiLoop(
         summary: outcome.summary,
         durationMs: outcome.durationMs,
       });
+      const resultJson = JSON.stringify(outcome.result);
       chatMessages.push({
         role: 'tool',
         tool_call_id: tc.id,
-        content: JSON.stringify(outcome.result),
+        content:
+          resultJson.length > 8000
+            ? `${resultJson.slice(0, 8000)}…[truncated ${resultJson.length - 8000} chars]`
+            : resultJson,
       });
     }
   }
@@ -289,11 +307,17 @@ async function runGeminiLoop(
         summary: outcome.summary,
         durationMs: outcome.durationMs,
       });
+      const geminiResultJson = JSON.stringify(outcome.result);
       responseParts.push({
         functionResponse: {
           id: fc.id,
           name: toolName,
-          response: { result: outcome.result },
+          response: {
+            result:
+              geminiResultJson.length > 8000
+                ? `${geminiResultJson.slice(0, 8000)}…[truncated ${geminiResultJson.length - 8000} chars]`
+                : outcome.result,
+          },
         },
       });
     }

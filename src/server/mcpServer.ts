@@ -246,7 +246,14 @@ export async function executeMcpTool(
         const query = typeof args.query === 'string' ? args.query : '';
         const path = typeof args.path === 'string' ? args.path : '';
         const models = await swarmuiClient.listModels('Stable-Diffusion', query, path);
-        result = { count: models.length, models };
+        // Slim metadata + hard cap: the full catalog (descriptions, triggers,
+        // dimensions) is 200 KB+ and would blow the LLM context window.
+        const slim = models.slice(0, 150).map((m) => ({
+          name: m.name,
+          title: m.title,
+          architecture: m.architecture,
+        }));
+        result = { count: models.length, shown: slim.length, models: slim };
         summary = `Found ${models.length} checkpoint model${models.length === 1 ? '' : 's'}${query ? ` matching "${query}"` : ''}.`;
         break;
       }
@@ -254,7 +261,12 @@ export async function executeMcpTool(
       case 'swarm_list_loras': {
         const query = typeof args.query === 'string' ? args.query : '';
         const loras = await swarmuiClient.listModels('LoRA', query);
-        result = { count: loras.length, loras };
+        const slim = loras.slice(0, 150).map((m) => ({
+          name: m.name,
+          title: m.title,
+          architecture: m.architecture,
+        }));
+        result = { count: loras.length, shown: slim.length, loras: slim };
         summary = `Found ${loras.length} LoRA${loras.length === 1 ? '' : 's'}${query ? ` matching "${query}"` : ''}.`;
         break;
       }

@@ -319,6 +319,7 @@ export class SwarmUIClient {
         (m) =>
           !q ||
           m.name.toLowerCase().includes(q) ||
+          m.name.split('/').slice(0, -1).join('/').toLowerCase().includes(q) ||
           m.title.toLowerCase().includes(q) ||
           m.description.toLowerCase().includes(q) ||
           (m.triggerWords ?? []).some((w) => w.toLowerCase().includes(q)),
@@ -329,6 +330,7 @@ export class SwarmUIClient {
         (m) =>
           !q ||
           m.name.toLowerCase().includes(q) ||
+          m.name.split('/').slice(0, -1).join('/').toLowerCase().includes(q) ||
           m.title.toLowerCase().includes(q) ||
           m.description.toLowerCase().includes(q),
       );
