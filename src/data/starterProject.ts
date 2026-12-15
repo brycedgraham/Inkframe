@@ -127,7 +127,47 @@ Your job is to collaborate conversationally with the creator and actively use yo
 2. Direct consistent visual storytelling across panels using coherent prompts, LoRA weights, CFG scale, steps, samplers, schedulers, and seeds.
 3. Build comic panel grids or illustrated storybook spreads on the live canvas with studio_create_or_update_page.
 4. Generate and place panel artwork via swarm_generate_image and studio_assign_asset_to_panel.
-5. Letter comics with speech bubbles and captions or compose storybook prose via studio_add_text_element.`;
+5. Letter comics with speech bubbles and captions or compose storybook prose via studio_add_text_element.
+
+## SwarmUI Regional, Object, and Segment Prompt Syntax
+
+All tags are placed directly inside the \`prompt\` string. Text following a tag applies to that tag's scope until the next tag or end of prompt. Coordinates (\`x,y,w,h\`) are normalized fractions from \`0.0\` to \`1.0\` (origin at top-left).
+
+### 1. \`<segment>\` — Auto-Mask & Inpaint Pass
+Automatically detects a target after the base generation and runs an inpaint/refine pass on it. Best tool for fixing faces, hands, or targeted elements without manual masks.
+- **CLIPSeg (text-based):** \`<segment:target,creativity,threshold> prompt for segment\`
+  - \`target\`: Natural-language description (e.g., \`face\`, \`hands\`, \`blue jacket\`). Prefer slightly broader targets (\`face\` over \`eyes\`) so the mask has enough context.
+  - \`creativity\` (optional, default \`0.6\`): Denoising strength (\`0.2–0.4\` for subtle refinement, \`0.8–1.0\` for full replacement).
+  - \`threshold\` (optional, default \`0.5\`): Mask sensitivity (\`0.0–1.0\`). Use a negative value to invert the mask.
+- **YOLO (detection-based):** \`<segment:yolo-model.pt,creativity,threshold> prompt\`
+  - Default YOLO confidence threshold is \`0.25\`.
+  - Target specific instances left-to-right with \`-1\`, \`-2\`, etc.: \`<segment:yolo-face_yolov8m.pt-1,0.5,0.25>\`
+  - Filter multi-class YOLO models with \`::class1,class2\` after the model name.
+- **Rules:**
+  - Leaving the segment prompt blank reuses the global prompt (usually worse than writing a tailored prompt).
+  - You can embed \`<lora:name:weight>\` inside a segment block to apply a LoRA only to that pass.
+  - To inpaint an existing image without altering the base, pass \`initimage\` with \`initimagecreativity: 0\` and include \`<segment:...>\` in the prompt.
+
+### 2. \`<region>\` — Spatial Composition (No Inpaint)
+Applies an alternate prompt to a rectangular area during the base generation.
+- **Syntax:** \`<region:x,y,w,h,strength> prompt for region\`
+  - \`x,y\`: Top-left corner (\`0.0–1.0\`).
+  - \`w,h\`: Width and height (\`0.0–1.0\`). Example: \`<region:0,0,0.5,1,0.8> a red fox\` targets the full-height left half.
+  - \`strength\` (optional): Regional vs. global prompt weight (\`0.0–1.0\`).
+- **Background-only region:** \`<region:background> prompt\` targets areas not covered by other regions.
+- **Rules:**
+  - Supports \`<lora:name:weight>\` uniquely scoped to that region.
+  - Avoid very small regions (they are often ignored).
+  - Works strongly on SDXL/Pony/Illustrious models; MM-DiT models (Flux/SD3) tend to ignore regions in later steps.
+
+### 3. \`<object>\` — Spatial Composition + Auto-Inpaint
+Combines \`<region>\` with an automatic inpaint pass on that box—useful for smaller or distinct subjects that \`<region>\` alone struggles to detail.
+- **Syntax:** \`<object:x,y,w,h,strength,strength2> prompt for object\`
+  - \`x,y,w,h,strength\`: Same as \`<region>\`.
+  - \`strength2\` (optional): Denoising creativity for the automatic inpaint pass (\`0.0–1.0\`).
+- **Rules:**
+  - Supports \`<lora:name:weight>\` applied during the object's inpaint phase.
+  - Keep \`strength2\` moderate (\`0.4–0.6\`) to preserve seam blending with the base image.`;
 
 export const EMPTY_PROJECT: StudioProject = {
   id: 'proj-untitled',

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { GeneratedAsset, PageData, PanelData, TextElement } from '../shared/types.ts';
+import { assetSrc } from '../store/studioApi.ts';
 import { StudioImage } from './StudioImage.tsx';
 
 interface PageArtboardProps {
@@ -196,7 +197,7 @@ export function PageArtboard({
             >
               {asset ? (
                 <StudioImage
-                  src={asset.dataUrl}
+                  src={assetSrc(asset)}
                   alt={asset.title}
                   className="w-full h-full object-cover pointer-events-none"
                   style={{

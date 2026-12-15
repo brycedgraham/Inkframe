@@ -17,6 +17,7 @@ import {
 import { DEFAULT_SYSTEM_PROMPT_CLIENT } from '../data/starterProject.ts';
 import type { ImageProviderId, LlmProviderId } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
+import { assetSrc } from '../store/studioApi.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import { PageArtboard } from './PageArtboard.tsx';
 import { StudioImage } from './StudioImage.tsx';
@@ -456,7 +457,7 @@ export function StudioWorkspace() {
                         >
                           <div className="aspect-[4/3] bg-[#0E0F12]">
                             <StudioImage
-                              src={asset.dataUrl}
+                              src={assetSrc(asset)}
                               alt={asset.title}
                               className="w-full h-full object-cover"
                             />
@@ -599,6 +600,7 @@ export function StudioWorkspace() {
       </section>
 
       {/* Right Pane: Live Docked Page Preview & Quick Panel Iteration */}
+      {activePage ? (
       <aside className="lg:col-span-5 flex flex-col min-h-0 bg-[#121419]">
         <div className="shrink-0 px-5 py-3.5 border-b border-[#262A33] bg-[#16181D] flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -686,6 +688,14 @@ export function StudioWorkspace() {
           })}
         </div>
       </aside>
+      ) : (
+      <aside className="lg:col-span-5 flex flex-col min-h-0 bg-[#121419] items-center justify-center px-6">
+        <p className="max-w-sm text-center text-sm text-[#949BA8]">
+          No page open yet. Ask the Art Director to lay out a comic page or storybook spread and it
+          will appear here.
+        </p>
+      </aside>
+      )}
     </div>
   );
 }

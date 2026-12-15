@@ -13,6 +13,7 @@ import {
 import { LAYOUT_TEMPLATES } from '../shared/templates.ts';
 import type { TailDirection, TextElement, TextElementKind } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
+import { assetSrc } from '../store/studioApi.ts';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 import { PageArtboard } from './PageArtboard.tsx';
 import { StudioImage } from './StudioImage.tsx';
@@ -252,7 +253,7 @@ export function CanvasWorkspace() {
                 >
                   <div className="aspect-[4/3] bg-[#0E0F12] overflow-hidden">
                     <StudioImage
-                      src={asset.dataUrl}
+                      src={assetSrc(asset)}
                       alt={asset.title}
                       className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform"
                     />

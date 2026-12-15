@@ -15,6 +15,8 @@ import {
 import type { GeneratedAsset, ImageProviderId, LoraSpec } from '../shared/types.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import { useStudio } from '../store/StudioContext.tsx';
+import { assetThumbSrc } from '../store/studioApi.ts';
+import { AssetViewer } from './AssetViewer.tsx';
 import { StudioImage } from './StudioImage.tsx';
 import { WorkflowPresetManager } from './WorkflowPresetManager.tsx';
 
@@ -678,10 +680,12 @@ export function QueueAssetsDashboard() {
                     key={asset.id}
                     className="border border-[#262A33] rounded-lg bg-[#16181D] overflow-hidden flex flex-col"
                   >
-                    <div className="aspect-[4/3] bg-[#0E0F12] overflow-hidden">
+                    <div
+                      className="aspect-[4/3] bg-[#0E0F12] overflow-hidden cursor-zoom-in"
                       onClick={() => setViewerId(asset.id)}
+                    >
                       <StudioImage
-                        src={asset.dataUrl}
+                        src={assetThumbSrc(asset)}
                         alt={asset.title}
                         className="w-full h-full object-cover"
                       />
@@ -763,9 +767,15 @@ export function QueueAssetsDashboard() {
               })}
             </div>
           )}
+
         {viewerIndex >= 0 && (
+          <AssetViewer
+            assets={filteredAssets}
+            index={viewerIndex}
             onClose={() => setViewerId(null)}
             onIndexChange={(i) => setViewerId(filteredAssets[i]?.id ?? null)}
+          />
+        )}
         </section>
       </div>
 

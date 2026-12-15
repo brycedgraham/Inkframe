@@ -1,4 +1,5 @@
 import type { GeneratedAsset, PageData, TextElement } from '../shared/types.ts';
+import { assetSrc } from '../store/studioApi.ts';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -167,9 +168,10 @@ export async function exportPageAsPng(
     ctx.fillRect(px, py, pw, ph);
 
     const asset = panel.assetId ? assetsById.get(panel.assetId) : undefined;
-    if (asset?.dataUrl) {
+    const src = asset ? assetSrc(asset) : undefined;
+    if (src) {
       try {
-        const img = await loadImage(asset.dataUrl);
+        const img = await loadImage(src);
         const coverScale = Math.max(pw / img.naturalWidth, ph / img.naturalHeight);
         const finalScale = coverScale * (panel.imageTransform.scale || 1);
         const drawW = img.naturalWidth * finalScale;
