@@ -13,7 +13,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
     description:
       'High-precision anime and graphic novel base workflow tuned around low CFG (4.0), er_sde sampler, and simple scheduler for crisp linework without harsh artifacts.',
     baseConfig: {
-      model: 'Anima/anima_preview_aesthetic',
+      model: 'J/Anima/anima_baseV10.safetensors',
       negativePrompt:
         'worst quality, low quality, blurry, watermark, text, speech bubble, distorted lineart, extra limbs',
       cfgScale: 4.0,
@@ -30,10 +30,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
         description:
           'Balanced bande dessinée linework paired with subtle manga screentone depth for dynamic comic panels.',
         promptPrefix: 'crisp ink linework, graphic novel panel, clean shading',
-        loras: [
-          { name: 'styles/bande_dessinee_ink_v2', strength: 0.75 },
-          { name: 'styles/manga_screentone_ink', strength: 0.45 },
-        ],
+        loras: [],
       },
       {
         id: 'sf-anima-courier',
@@ -41,17 +38,14 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
         description:
           'Character-locked subflow combining the Courier character LoRA with warm twilight lantern rim lighting.',
         promptPrefix: 'clockwork courier, hooded wool cloak, moody twilight alley',
-        loras: [
-          { name: 'characters/clockwork_courier_v1', strength: 0.85 },
-          { name: 'lighting/golden_lantern_rim', strength: 0.65 },
-        ],
+        loras: [],
       },
       {
         id: 'sf-anima-turbo',
         name: 'Anima Rapid Thumbnails',
         description:
           'Fast 8-step guidance-distilled draft subflow (CFG 1.0, Euler) for quick page composition iterations.',
-        loras: [{ name: 'styles/bande_dessinee_ink_v2', strength: 0.65 }],
+        loras: [],
         overrides: {
           steps: 8,
           cfgScale: 1.0,
@@ -66,12 +60,12 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
     name: 'Krea2',
     architecture: 'FLUX.1 Krea',
     description:
-      'Rectified-flow Krea2 base workflow calibrated with CFG 1.0, 24 steps, Euler sampler, and Simple scheduler for natural editorial lighting and organic proportions.',
+      'Rectified-flow Krea2 base workflow calibrated with CFG 1.0, 8 steps, Euler sampler, and Simple scheduler for natural editorial lighting and organic proportions.',
     baseConfig: {
-      model: 'Flux/flux1-krea-dev-fp8',
+      model: 'krea2TurboOfficialComfy_krea2TurboFp8',
       negativePrompt: 'blurry, text, watermark, plastic skin, oversaturated, 3d render',
       cfgScale: 1.0,
-      steps: 24,
+      steps: 8,
       sampler: 'euler',
       scheduler: 'simple',
       width: 1152,
@@ -95,10 +89,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
         description:
           'High-contrast ink shadows and atmospheric halftone texture for dramatic full-bleed pages.',
         promptPrefix: 'cinematic noir graphic novel, dramatic ink shadows',
-        loras: [
-          { name: 'styles/bande_dessinee_ink_v2', strength: 0.7 },
-          { name: 'styles/noir_halftone_comic', strength: 0.6 },
-        ],
+        loras: [],
       },
     ],
   },

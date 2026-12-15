@@ -307,6 +307,13 @@ export async function executeMcpTool(
           ? (args.loras as Array<{ name: string; strength: number }>)
           : undefined;
 
+        // SwarmUI fails the whole loras param if any name is invalid, so drop
+        // names missing from the live library and report them instead.
+        const loraSource = explicitLoras ?? wfDefaults?.loras ?? [];
+        const liveLoraNames = new Set((await swarmuiClient.listModels('LoRA')).map((m) => m.name));
+        const skippedLoras = loraSource.filter((l) => !liveLoraNames.has(l.name)).map((l) => l.name);
+        const validLoras = loraSource.filter((l) => liveLoraNames.has(l.name));
+
         const { completion } = queueManager.enqueue(
           {
             prompt: String(args.prompt ?? ''),
@@ -317,8 +324,8 @@ export async function executeMcpTool(
             model:
               typeof args.model === 'string' && args.model.trim()
                 ? args.model
-                : (wfDefaults?.model ?? 'Anima/anima_preview_aesthetic'),
-            loras: explicitLoras ?? wfDefaults?.loras ?? [],
+                : (wfDefaults?.model ?? 'J/Anima/anima_baseV10.safetensors'),
+            loras: validLoras,
             cfgScale:
               args.cfg_scale !== undefined
                 ? Number(args.cfg_scale)
@@ -377,8 +384,13 @@ export async function executeMcpTool(
             model: asset.params.model,
             loras: asset.params.loras,
             assignedTo: targetPageId && targetPanelId ? { pageId: targetPageId, panelId: targetPanelId } : null,
+            skippedLoras,
           };
-          summary = `Generated "${asset.title}" via ${job.provider} (${asset.params.steps} steps, CFG ${asset.params.cfgScale}, seed ${asset.params.seed}).`;
+          summary =
+            `Generated "${asset.title}" via ${job.provider} (${asset.params.steps} steps, CFG ${asset.params.cfgScale}, seed ${asset.params.seed}).` +
+            (skippedLoras.length
+              ? ` Skipped unknown LoRA${skippedLoras.length === 1 ? '' : 's'}: ${skippedLoras.join(', ')}.`
+              : '');
         } else {
           status = 'error';
           result = {

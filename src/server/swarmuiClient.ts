@@ -2,8 +2,8 @@ import type { GenerationParams, SwarmModelItem, SwarmT2IParamsInfo } from '../sh
 
 const REFERENCE_MODELS: SwarmModelItem[] = [
   {
-    name: 'Anima/anima_preview_aesthetic',
-    title: 'Anima Preview Aesthetic',
+    name: 'J/Anima/anima_baseV10.safetensors',
+    title: 'Anima Base V10',
     subtype: 'Stable-Diffusion',
     architecture: 'Anima / Cosmos',
     description: 'High-precision anime and comic illustration checkpoint tuned for er_sde sampler, simple scheduler, and CFG 4.0.',
@@ -61,16 +61,6 @@ const REFERENCE_MODELS: SwarmModelItem[] = [
 
 const REFERENCE_LORAS: SwarmModelItem[] = [
   {
-    name: 'styles/bande_dessinee_ink_v2',
-    title: 'Bande Dessinée Ink Linework',
-    subtype: 'LoRA',
-    architecture: 'SDXL / Flux',
-    description: 'European ligne-claire ink contours with atmospheric watercolor shadows.',
-    triggerWords: ['bande dessinee', 'ink lineart', 'crosshatching'],
-    recommendedWeight: 0.75,
-    source: 'catalog_reference',
-  },
-  {
     name: 'styles/gouache_storybook_v3',
     title: 'Editorial Gouache Storybook',
     subtype: 'LoRA',
@@ -108,16 +98,6 @@ const REFERENCE_LORAS: SwarmModelItem[] = [
     description: 'Maintains consistent hooded coat, leather satchel, and brass lantern across panels.',
     triggerWords: ['clockwork courier', 'hooded wool cloak', 'brass lantern'],
     recommendedWeight: 0.85,
-    source: 'catalog_reference',
-  },
-  {
-    name: 'styles/manga_screentone_ink',
-    title: 'Monochrome Manga Screentone',
-    subtype: 'LoRA',
-    architecture: 'SDXL',
-    description: 'Speedlines, crisp G-pen line weight variation, and authentic halftone shadows.',
-    triggerWords: ['manga page', 'g-pen ink', 'screentone'],
-    recommendedWeight: 0.8,
     source: 'catalog_reference',
   },
 ];
