@@ -32,6 +32,9 @@ Operational rules:
 - Keep responses concise, collaborative, and focused on creative intent and the exact parameters you selected (model, LoRAs & weights, CFG, steps, sampler/scheduler, seed).
 - If an image generation tool returns a provider error (for instance, SwarmUI or OpenAI is not configured yet), explain the exact error clearly and suggest switching to Storyboard Draft mode or configuring the server Secret.`;
 
+      // sharp treats string input as a file path; decode the data URL payload.
+      const b64 = live.dataUrl.slice(live.dataUrl.indexOf(',') + 1);
+      const buf = await sharp(Buffer.from(b64, 'base64'))
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {

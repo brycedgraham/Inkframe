@@ -19,6 +19,9 @@ import type {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+  const stream = fs.createReadStream(absPath);
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));

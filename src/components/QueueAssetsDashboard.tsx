@@ -50,6 +50,7 @@ export function QueueAssetsDashboard() {
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [placingAsset, setPlacingAsset] = useState<GeneratedAsset | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [viewerId, setViewerId] = useState<string | null>(null);
   const uploadRef = useRef<HTMLInputElement | null>(null);
 
   // Manual generation form state — hydrated from active hierarchical workflow + subflow
@@ -678,6 +679,7 @@ export function QueueAssetsDashboard() {
                     className="border border-[#262A33] rounded-lg bg-[#16181D] overflow-hidden flex flex-col"
                   >
                     <div className="aspect-[4/3] bg-[#0E0F12] overflow-hidden">
+                      onClick={() => setViewerId(asset.id)}
                       <StudioImage
                         src={asset.dataUrl}
                         alt={asset.title}
@@ -761,6 +763,9 @@ export function QueueAssetsDashboard() {
               })}
             </div>
           )}
+        {viewerIndex >= 0 && (
+            onClose={() => setViewerId(null)}
+            onIndexChange={(i) => setViewerId(filteredAssets[i]?.id ?? null)}
         </section>
       </div>
 

@@ -181,6 +181,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let mounted = true;
     loadPersistedState().then((saved) => {
+    const hydrate = async () => {
       if (!mounted) return;
       if (saved && saved.project?.pages?.length) {
         setProject(saved.project);
@@ -204,6 +205,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setHydrated(true);
+    };
+    void hydrate().catch(() => {
+      // Transient server failure: retry once so hydration isn't wedged forever.
+      if (mounted) window.setTimeout(() => void hydrate().catch(() => {}), 2000);
     });
     return () => {
       mounted = false;
