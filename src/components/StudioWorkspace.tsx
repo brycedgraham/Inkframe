@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Cpu,
   GitBranch,
   ImagePlus,
@@ -75,6 +76,8 @@ export function StudioWorkspace() {
   const [quickLoraName, setQuickLoraName] = useState('');
   const [quickLoraStrength, setQuickLoraStrength] = useState(0.75);
   const [expandedToolsMsgId, setExpandedToolsMsgId] = useState<string | null>(null);
+  const [topCollapsed, setTopCollapsed] = useState(false);
+  const [bottomCollapsed, setBottomCollapsed] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -123,8 +126,10 @@ export function StudioWorkspace() {
     <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 bg-[#0E0F12]">
       {/* Left Pane: LLM-First Art Director Workstation */}
       <section className="lg:col-span-7 flex flex-col min-h-0 border-r border-[#262A33]">
+        {!topCollapsed && (
+          <>
         {/* Sub-header toolbar */}
-        <div className="shrink-0 px-6 py-3.5 border-b border-[#262A33] bg-[#16181D] flex flex-wrap items-center justify-between gap-3">
+        <div id="studio-top" className="shrink-0 px-6 py-3.5 border-b border-[#262A33] bg-[#16181D] flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="font-display text-base font-semibold text-[#F3F4F6] truncate">
               Art Director
@@ -185,6 +190,18 @@ export function StudioWorkspace() {
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               System Prompt
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTopCollapsed(true)}
+              aria-controls="studio-top"
+              aria-expanded={!topCollapsed}
+              aria-label="Hide toolbar"
+              title="Hide toolbar"
+              className="p-1.5 text-[#949BA8] hover:text-[#F3F4F6] rounded-md hover:bg-[#1D2028] transition-colors shrink-0"
+            >
+              <ChevronUp className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -376,6 +393,31 @@ export function StudioWorkspace() {
               onChange={(e) => updateProjectMeta({ systemPrompt: e.target.value })}
               className="w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded-md p-3 text-xs font-mono text-[#E5E7EB] leading-relaxed outline-none resize-y"
             />
+          </div>
+        )}
+          </>
+        )}
+
+        {/* Collapsed toolbar summary bar */}
+        {topCollapsed && (
+          <div className="shrink-0 px-6 py-1.5 border-b border-[#262A33] bg-[#16181D] flex items-center justify-between gap-3">
+            <span className="text-xs text-[#949BA8] truncate">
+              {activeWorkflow.name}
+              {activeSubflow ? ` / ${activeSubflow.name}` : ''} · {project.pages.length} page
+              {project.pages.length === 1 ? '' : 's'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTopCollapsed(false)}
+              aria-controls="studio-top"
+              aria-expanded={false}
+              aria-label="Show toolbar"
+              title="Show toolbar"
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#E5A93B] hover:bg-[#E5A93B]/10 border border-[#262A33] rounded transition-colors whitespace-nowrap shrink-0"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              Toolbar
+            </button>
           </div>
         )}
 
@@ -668,7 +710,9 @@ export function StudioWorkspace() {
 
       {/* Right Pane: Live Docked Page Preview & Quick Panel Iteration */}
       {activePage ? (
-      <aside className="lg:col-span-5 flex flex-col min-h-0 bg-[#121419]">
+      <aside id="studio-preview" className="lg:col-span-5 flex flex-col min-h-0 bg-[#121419]">
+        {!bottomCollapsed && (
+          <>
         <div className="shrink-0 px-5 py-3.5 border-b border-[#262A33] bg-[#16181D] flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-[#F3F4F6] truncate">{activePage.title}</h2>
@@ -680,15 +724,32 @@ export function StudioWorkspace() {
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('canvas')}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#F3F4F6] bg-[#1D2028] hover:bg-[#262B36] border border-[#262A33] rounded-md transition-colors whitespace-nowrap shrink-0"
-          >
-            <Layers className="w-3.5 h-3.5 text-[#E5A93B]" />
-            Edit Canvas
-            <ArrowRight className="w-3.5 h-3.5 text-[#949BA8]" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBottomCollapsed((v) => !v)}
+              aria-controls="studio-preview"
+              aria-expanded={!bottomCollapsed}
+              aria-label={bottomCollapsed ? 'Show page preview' : 'Hide page preview'}
+              title={bottomCollapsed ? 'Show page preview' : 'Hide page preview'}
+              className="p-1.5 text-[#949BA8] hover:text-[#F3F4F6] rounded-md hover:bg-[#1D2028] transition-colors"
+            >
+              {bottomCollapsed ? (
+                <ChevronDown className="w-4 h-4" />
+              ) : (
+                <ChevronUp className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('canvas')}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#F3F4F6] bg-[#1D2028] hover:bg-[#262B36] border border-[#262A33] rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              <Layers className="w-3.5 h-3.5 text-[#E5A93B]" />
+              Edit Canvas
+              <ArrowRight className="w-3.5 h-3.5 text-[#949BA8]" />
+            </button>
+          </div>
         </div>
 
         {/* Live Artboard Preview */}
@@ -754,6 +815,29 @@ export function StudioWorkspace() {
             );
           })}
         </div>
+          </>
+        )}
+
+        {/* Collapsed preview summary bar */}
+        {bottomCollapsed && (
+          <div className="shrink-0 px-4 py-1.5 border-b border-[#262A33] bg-[#16181D] flex items-center justify-between gap-3">
+            <span className="text-xs text-[#949BA8] truncate">
+              Page {activePage.pageNumber} preview hidden
+            </span>
+            <button
+              type="button"
+              onClick={() => setBottomCollapsed(false)}
+              aria-controls="studio-preview"
+              aria-expanded={false}
+              aria-label="Show page preview"
+              title="Show page preview"
+              className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#E5A93B] hover:bg-[#E5A93B]/10 border border-[#262A33] rounded transition-colors whitespace-nowrap shrink-0"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              Preview
+            </button>
+          </div>
+        )}
       </aside>
       ) : (
       <aside className="lg:col-span-5 flex flex-col min-h-0 bg-[#121419] items-center justify-center px-6">

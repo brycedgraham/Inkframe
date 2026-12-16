@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   FileJson,
@@ -6,6 +6,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Library,
+  Menu,
   RotateCcw,
   Save,
   Trash2,
@@ -45,7 +46,17 @@ export function TopBar() {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
   const [savingProject, setSavingProject] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
 
   const handleExportCurrentPng = async () => {
     setExportingPng(true);
@@ -86,7 +97,7 @@ export function TopBar() {
 
   return (
     <>
-      <header className="h-14 shrink-0 border-b border-[#262A33] bg-[#0E0F12] px-6 flex items-center justify-between gap-8">
+      <header className="relative h-14 shrink-0 border-b border-[#262A33] bg-[#0E0F12] px-6 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
@@ -96,8 +107,8 @@ export function TopBar() {
           Inkframe
         </button>
 
-        {/* Zone 2: 4 clean single-line text nav links */}
-        <nav aria-label="Primary" className="flex items-center gap-6 overflow-x-auto">
+        {/* Zone 2: single-line text nav links (desktop only; mobile uses the hamburger menu) */}
+        <nav aria-label="Primary" className="hidden md:flex items-center gap-6 overflow-x-auto">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -121,8 +132,18 @@ export function TopBar() {
           })}
         </nav>
 
-        {/* Zone 3: primary CTAs */}
+        {/* Zone 3: primary CTAs + mobile hamburger */}
         <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-nav"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            className="md:hidden p-2 -mr-1 text-[#949BA8] hover:text-[#F3F4F6] rounded-md hover:bg-[#1D2028] transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93B] focus-visible:outline-offset-2"
+          >
+            {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -142,6 +163,37 @@ export function TopBar() {
             Export Book
           </button>
         </div>
+
+        {/* Mobile navigation drawer */}
+        {menuOpen && (
+          <nav
+            id="mobile-nav"
+            aria-label="Primary"
+            className="md:hidden absolute top-full inset-x-0 z-40 bg-[#0E0F12] border-b border-[#262A33] shadow-xl"
+          >
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMenuOpen(false);
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`w-full text-left px-6 py-3.5 text-sm font-medium border-b border-[#1A1D24] last:border-b-0 transition-colors ${
+                    isActive
+                      ? 'text-[#E5A93B] bg-[#1D2028]'
+                      : 'text-[#949BA8] hover:text-[#F3F4F6] hover:bg-[#16181D]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
       {projectsOpen && (
