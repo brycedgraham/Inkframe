@@ -53,6 +53,18 @@ import {
 } from './studioApi.ts';
 import { loadPersistedState } from './studioDb.ts';
 
+// crypto.randomUUID is only defined in secure contexts (HTTPS/localhost);
+// getRandomValues works everywhere, including plain-HTTP dev deployments.
+const shortId = (): string => {
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (Math.random() * 256) | 0;
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
+
 export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp' | 'simple';
 
 interface SwarmCatalogState {
@@ -1132,7 +1144,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         }
         const asset: GeneratedAsset = {
           // Date.now() alone collides when several files are picked at once.
-          id: `asset-upload-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`,
+          id: `asset-upload-${Date.now().toString(36)}-${shortId()}`,
           title,
           dataUrl,
           prompt: `Imported artwork (${file.name})`,
