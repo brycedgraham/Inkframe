@@ -185,6 +185,19 @@ export type DirectorTurnEvent =
   | { type: 'error'; message: string }
   | { type: 'done'; result: DirectorTurnResult };
 
+/**
+ * Server-side record of a director turn, kept after the SSE stream drops so a
+ * client can reattach via GET /api/director/active.
+ */
+export interface DirectorTurnRecord {
+  id: string;
+  startedAt: string;
+  events: DirectorTurnEvent[];
+  done: boolean;
+  result?: DirectorTurnResult;
+  error?: string;
+}
+
 export interface WorkflowBaseConfig {
   model: string;
   negativePrompt: string;

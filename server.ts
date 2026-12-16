@@ -5,7 +5,12 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_DIRECTOR_SYSTEM_PROMPT, interruptDirectorTurns, runDirectorTurn } from './src/server/directorAgent.ts';
+import {
+  DEFAULT_DIRECTOR_SYSTEM_PROMPT,
+  getDirectorTurnRecords,
+  interruptDirectorTurns,
+  runDirectorTurn,
+} from './src/server/directorAgent.ts';
 import { handleMcpJsonRpc, getMcpLogs, MCP_TOOLS } from './src/server/mcpServer.ts';
 import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
 import { queueManager } from './src/server/queueManager.ts';
@@ -131,7 +136,14 @@ async function startServer() {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    const send = (ev: DirectorTurnEvent) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
+    const send = (ev: DirectorTurnEvent) => {
+      if (res.writableEnded) return;
+      try {
+        res.write(`data: ${JSON.stringify(ev)}\n\n`);
+      } catch {
+        // Client dropped mid-turn; the turn record stays for reattachment.
+      }
+    };
     try {
       const result = await runDirectorTurn(turnArgs, send);
       send({ type: 'done', result });
@@ -145,6 +157,11 @@ async function startServer() {
   // 2b. Stop the in-flight Art Director turn (LLM calls + jobs it owns)
   app.post('/api/director/interrupt', (_req, res) => {
     res.json({ interrupted: interruptDirectorTurns() });
+  });
+
+  // 2c. Recent director turns (newest first), so a dropped SSE stream can reattach.
+  app.get('/api/director/active', (_req, res) => {
+    res.json({ turns: getDirectorTurnRecords() });
   });
 
   // 3. Generation Queue & Direct Enqueue

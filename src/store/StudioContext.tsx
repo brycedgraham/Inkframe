@@ -15,6 +15,8 @@ import {
 import type {
   DirectorMessage,
   DirectorTurnEvent,
+  DirectorTurnRecord,
+  DirectorTurnResult,
   GeneratedAsset,
   GenerationJob,
   GenerationParams,
@@ -131,6 +133,8 @@ interface StudioContextValue {
   // Actions
   sendDirectorMessage: (text: string, attachments?: GeneratedAsset[]) => Promise<void>;
   interruptDirector: () => Promise<void>;
+  orphanTurn: { id: string; startedAt: string } | null;
+  rejoinDirectorTurn: () => void;
   iteratePanelInDirector: (pageId: string, panel: PanelData) => void;
   iterateAssetInDirector: (asset: GeneratedAsset) => void;
   updateProjectMeta: (patch: Partial<Pick<StudioProject, 'title' | 'subtitle' | 'systemPrompt' | 'defaultStylePrompt'>>) => void;
@@ -185,6 +189,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [messages, setMessages] = useState<DirectorMessage[]>([]);
   const [isDirectorThinking, setIsDirectorThinking] = useState(false);
   const [directorError, setDirectorError] = useState<string | null>(null);
+  const [orphanTurn, setOrphanTurn] = useState<{ id: string; startedAt: string } | null>(null);
+  const orphanPollRef = useRef<number | null>(null);
   const [directorDraftInput, setDirectorDraftInput] = useState('');
   const [verboseDirector, setVerboseDirectorState] = useState(
     () => localStorage.getItem('inkframe-verbose-director') !== '0',
@@ -748,6 +754,90 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     };
   }, [project, activePage?.id, activeWorkflow.id, activeSubflow?.id, workflows, assets]);
 
+  const applyTurnResult = useCallback(
+    (result: DirectorTurnResult) => {
+      applyExternalMutations(
+        result.mutations ?? [],
+        result.createdJobs ?? [],
+        result.createdAssets ?? [],
+      );
+      const assistantMsg: DirectorMessage = {
+        id: `msg-${Date.now()}-ai`,
+        role: 'assistant',
+        content: result.reply || 'Workspace updated.',
+        toolCalls: result.toolCalls ?? [],
+        createdAssetIds: (result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
+        providerUsed: result.providerUsed,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      setLiveEvents([]);
+    },
+    [applyExternalMutations],
+  );
+
+  const stopOrphanPoll = useCallback(() => {
+    if (orphanPollRef.current !== null) {
+      window.clearInterval(orphanPollRef.current);
+      orphanPollRef.current = null;
+    }
+  }, []);
+
+  const pollOrphanTurn = useCallback(
+    async (id: string) => {
+      const res = await fetch('/api/director/active').then((r) => (r.ok ? r.json() : null));
+      const record: DirectorTurnRecord | undefined = (res?.turns ?? []).find(
+        (t: DirectorTurnRecord) => t.id === id,
+      );
+      if (!record) {
+        stopOrphanPoll();
+        setOrphanTurn(null);
+        setDirectorError('The dropped Art Director turn no longer exists on the server.');
+        return;
+      }
+      if (!record.done) return;
+      stopOrphanPoll();
+      setOrphanTurn(null);
+      if (record.error) setDirectorError(record.error);
+      else if (record.result) applyTurnResult(record.result);
+    },
+    [applyTurnResult, stopOrphanPoll],
+  );
+
+  const startOrphanTurn = useCallback(
+    (turn: { id: string; startedAt: string }) => {
+      setOrphanTurn(turn);
+      stopOrphanPoll();
+      orphanPollRef.current = window.setInterval(() => {
+        void pollOrphanTurn(turn.id).catch(() => {});
+      }, 2000);
+    },
+    [pollOrphanTurn, stopOrphanPoll],
+  );
+
+  const rejoinDirectorTurn = useCallback(() => {
+    if (orphanTurn) void pollOrphanTurn(orphanTurn.id).catch(() => {});
+  }, [orphanTurn, pollOrphanTurn]);
+
+  // Reattach to a director turn still running on the server (e.g. after reload).
+  useEffect(() => {
+    if (!hydrated) return;
+    let mounted = true;
+    fetch('/api/director/active')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (!mounted) return;
+        const live = (res?.turns ?? []).find((t: DirectorTurnRecord) => !t.done);
+        if (live) startOrphanTurn(live);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [hydrated, startOrphanTurn]);
+
+  useEffect(() => stopOrphanPoll, [stopOrphanPoll]);
+
   const sendDirectorMessage = useCallback(
     async (text: string, attachments?: GeneratedAsset[]) => {
       const trimmed = text.trim();
@@ -814,22 +904,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
               const ev = JSON.parse(line.slice(6)) as DirectorTurnEvent;
               if (ev.type === 'done') {
                 doneReceived = true;
-                applyExternalMutations(
-                  ev.result.mutations ?? [],
-                  ev.result.createdJobs ?? [],
-                  ev.result.createdAssets ?? [],
-                );
-                const assistantMsg: DirectorMessage = {
-                  id: `msg-${Date.now()}-ai`,
-                  role: 'assistant',
-                  content: ev.result.reply || 'Workspace updated.',
-                  toolCalls: ev.result.toolCalls ?? [],
-                  createdAssetIds: (ev.result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
-                  providerUsed: ev.result.providerUsed,
-                  timestamp: new Date().toISOString(),
-                };
-                setMessages((prev) => [...prev, assistantMsg]);
-                setLiveEvents([]);
+                applyTurnResult(ev.result);
               } else if (ev.type === 'error') {
                 errorReceived = true;
                 setDirectorError(ev.message);
@@ -840,6 +915,20 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           }
         }
         if (!doneReceived && !errorReceived) {
+          // The SSE connection dropped mid-turn. The server keeps running the
+          // turn and records it, so reattach instead of losing the reply.
+          const res = await fetch('/api/director/active').then((r) => (r.ok ? r.json() : null));
+          const turns: DirectorTurnRecord[] = res?.turns ?? [];
+          const live = turns.find((t) => !t.done);
+          const fresh = turns.find((t) => t.done && Date.now() - Date.parse(t.startedAt) < 60_000);
+          if (live) {
+            startOrphanTurn(live);
+            return;
+          }
+          if (fresh?.result) {
+            applyTurnResult(fresh.result);
+            return;
+          }
           throw new Error('Director stream ended before the turn completed.');
         }
 
@@ -865,6 +954,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       preferredLlm,
       preferredImageProvider,
       applyExternalMutations,
+      applyTurnResult,
+      startOrphanTurn,
     ],
   );
 
@@ -1304,6 +1395,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     messages,
     isDirectorThinking,
     directorError,
+    orphanTurn,
+    rejoinDirectorTurn,
     directorDraftInput,
     setDirectorDraftInput,
     verboseDirector,

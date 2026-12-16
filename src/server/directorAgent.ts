@@ -5,6 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import type {
   DirectorTurnEvent,
+  DirectorTurnRecord,
   DirectorTurnResult,
   GeneratedAsset,
   GenerationJob,
@@ -106,13 +107,24 @@ export function contextMessageLimit(): number {
   return Number.isFinite(n) && n >= 4 ? Math.min(200, Math.floor(n)) : 32;
 }
 
-/** In-flight director turns, so POST /api/director/interrupt can stop them. */
-const activeTurns = new Set<{ controller: AbortController; ctx: ToolExecutionContext }>();
+const TURN_RETENTION_MS = 10 * 60 * 1000;
+const MAX_RECORDED_TURNS = 8;
+
+/**
+ * In-flight and recently finished director turns. Records keep the emitted
+ * events and final result so a client whose SSE stream dropped mid-turn can
+ * reattach via GET /api/director/active instead of losing the reply.
+ */
+const activeTurns = new Map<
+  string,
+  { controller: AbortController; ctx: ToolExecutionContext; record: DirectorTurnRecord }
+>();
 
 /** Abort every in-flight director turn and cancel the queue jobs it still owns. */
 export function interruptDirectorTurns(): number {
   let count = 0;
-  for (const turn of activeTurns) {
+  for (const turn of activeTurns.values()) {
+    if (turn.record.done) continue;
     turn.controller.abort();
     for (const job of turn.ctx.createdJobs) {
       queueManager.cancelJob(job.id);
@@ -120,6 +132,15 @@ export function interruptDirectorTurns(): number {
     count++;
   }
   return count;
+}
+
+/** Recent turn records, newest first, for reattaching after a dropped stream. */
+export function getDirectorTurnRecords(): DirectorTurnRecord[] {
+  const cutoff = Date.now() - TURN_RETENTION_MS;
+  return [...activeTurns.values()]
+    .filter((t) => Date.parse(t.record.startedAt) > cutoff)
+    .map((t) => t.record)
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 }
 
 function visionEnabled(): boolean {
@@ -686,19 +707,43 @@ export async function runDirectorTurn(
   }
 
   const controller = new AbortController();
-  const turn = { controller, ctx };
-  activeTurns.add(turn);
+  const record: DirectorTurnRecord = {
+    id: `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    startedAt: new Date().toISOString(),
+    events: [],
+    done: false,
+  };
+  const turn = { controller, ctx, record };
+  for (const [id, t] of activeTurns) {
+    if (Date.now() - Date.parse(t.record.startedAt) > TURN_RETENTION_MS) activeTurns.delete(id);
+  }
+  while (activeTurns.size >= MAX_RECORDED_TURNS) {
+    const oldest = [...activeTurns.entries()].sort(
+      (a, b) => Date.parse(a[1].record.startedAt) - Date.parse(b[1].record.startedAt),
+    )[0];
+    if (!oldest) break;
+    activeTurns.delete(oldest[0]);
+  }
+  activeTurns.set(record.id, turn);
+  const sink: TurnEventSink | undefined = onEvent
+    ? (ev) => {
+        record.events.push(ev);
+        onEvent(ev);
+      }
+    : undefined;
   let outcome: { reply: string; providerUsed: string; interrupted?: boolean };
   try {
     outcome =
       chosen === 'openai'
-        ? await runOpenAiLoop(req, ctx, toolTraces, onEvent, controller.signal)
-        : await runGeminiLoop(req, ctx, toolTraces, onEvent, controller.signal);
-  } finally {
-    activeTurns.delete(turn);
+        ? await runOpenAiLoop(req, ctx, toolTraces, sink, controller.signal)
+        : await runGeminiLoop(req, ctx, toolTraces, sink, controller.signal);
+  } catch (err) {
+    record.done = true;
+    record.error = err instanceof Error ? err.message : 'Art Director request failed.';
+    throw err;
   }
 
-  return {
+  const result: DirectorTurnResult = {
     reply: outcome.reply,
     toolCalls: toolTraces,
     mutations: ctx.mutations,
@@ -707,4 +752,7 @@ export async function runDirectorTurn(
     providerUsed: outcome.providerUsed,
     interrupted: controller.signal.aborted ? true : undefined,
   };
+  record.result = result;
+  record.done = true;
+  return result;
 }

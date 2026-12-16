@@ -42,6 +42,8 @@ export function StudioWorkspace() {
     messages,
     isDirectorThinking,
     directorError,
+    orphanTurn,
+    rejoinDirectorTurn,
     directorDraftInput,
     setDirectorDraftInput,
     verboseDirector,
@@ -417,6 +419,23 @@ export function StudioWorkspace() {
             >
               <ChevronDown className="w-3.5 h-3.5" />
               Toolbar
+            </button>
+          </div>
+        )}
+
+        {/* Dropped-stream reattach banner */}
+        {orphanTurn && (
+          <div className="shrink-0 px-6 py-2 border-b border-[#262A33] bg-[#1D2028] flex items-center justify-between gap-3">
+            <span className="text-xs text-[#E5A93B] truncate">
+              Art Director turn from a dropped connection is still running on the server —
+              reconnecting automatically.
+            </span>
+            <button
+              type="button"
+              onClick={rejoinDirectorTurn}
+              className="px-2 py-1 text-[11px] font-medium text-[#F3F4F6] bg-[#262B36] hover:bg-[#303645] border border-[#262A33] rounded transition-colors whitespace-nowrap shrink-0"
+            >
+              Rejoin now
             </button>
           </div>
         )}
