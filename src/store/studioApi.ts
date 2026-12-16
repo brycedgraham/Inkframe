@@ -18,6 +18,7 @@ export interface ServerState {
   messages: DirectorMessage[];
   preferredLlm: LlmProviderId | null;
   preferredImageProvider: ImageProviderId | null;
+  directorContextMessages: number;
 }
 
 const json = (r: Response) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)));

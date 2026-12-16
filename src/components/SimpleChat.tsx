@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ImagePlus, Loader2, Send, Settings2, Square, Trash2, X } from 'lucide-react';
+import { AgentActivityFeed } from './AgentActivityFeed.tsx';
 import { StudioImage } from './StudioImage.tsx';
 import { assetFileUrl, assetThumbUrl } from '../store/studioApi.ts';
 import { useStudio } from '../store/StudioContext.tsx';
@@ -82,6 +83,8 @@ export function SimpleChat() {
     selectWorkflow,
     verboseDirector,
     setVerboseDirector,
+    directorContextMessages,
+    setDirectorContextMessages,
     preferredLlm,
     preferredImageProvider,
     persistUploads,
@@ -99,7 +102,6 @@ export function SimpleChat() {
   const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
-  const liveFeedRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_PERSISTED)));
@@ -107,11 +109,7 @@ export function SimpleChat() {
 
   useEffect(() => {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
-  }, [messages.length, thinking, activity]);
-
-  useEffect(() => {
-    liveFeedRef.current?.scrollTo({ top: liveFeedRef.current.scrollHeight });
-  }, [liveEvents.length]);
+  }, [messages.length, thinking, activity, liveEvents.length]);
 
   const send = async (text: string) => {
     const trimmed = text.trim();
@@ -367,6 +365,19 @@ export function SimpleChat() {
                 />
                 Verbose agent feed
               </label>
+
+              <label className="flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8]">
+                Context window
+                <input
+                  type="number"
+                  min={4}
+                  max={200}
+                  value={directorContextMessages}
+                  onChange={(e) => setDirectorContextMessages(Number(e.target.value))}
+                  className="w-16 bg-[#0E0F12] border border-[#262A33] rounded px-1.5 py-0.5 text-[#F3F4F6] font-mono tabular-nums"
+                />
+                msgs
+              </label>
             </div>
           )}
         </div>
@@ -457,6 +468,8 @@ export function SimpleChat() {
             );
           })}
 
+          {verboseDirector && liveEvents.length > 0 && <AgentActivityFeed events={liveEvents} />}
+
           {thinking && (
             <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#16181D] border border-[#262A33] text-xs text-[#949BA8]">
               <Loader2 className="w-4 h-4 text-[#E5A93B] animate-spin shrink-0" />
@@ -482,46 +495,6 @@ export function SimpleChat() {
           )}
         </div>
       </div>
-
-      {/* Live Agent Activity Feed (Verbose) */}
-      {verboseDirector && liveEvents.length > 0 && (
-        <div
-          ref={liveFeedRef}
-          className="shrink-0 max-h-40 overflow-y-auto border-t border-[#262A33] bg-[#0E0F12] px-4 py-2 space-y-1 font-mono text-[11px] leading-relaxed"
-        >
-          <div className="text-[10px] uppercase tracking-wider text-[#646B78]">
-            Live agent activity
-          </div>
-          {liveEvents.map((ev, i) => {
-            if (ev.type === 'thought') {
-              return (
-                <div key={i} className="text-[#949BA8] italic break-words">
-                  ✳ {ev.text}
-                </div>
-              );
-            }
-            if (ev.type === 'tool_start') {
-              return (
-                <div key={i} className="text-[#E5A93B] break-words">
-                  ▸ {ev.name}{' '}
-                  <span className="text-[#6E7685]">{JSON.stringify(ev.args).slice(0, 120)}</span>
-                </div>
-              );
-            }
-            if (ev.type === 'tool_end') {
-              return (
-                <div
-                  key={i}
-                  className={`break-words ${ev.status === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
-                >
-                  {ev.status === 'ok' ? '✓' : '✗'} {ev.name} · {ev.summary} · {ev.durationMs}ms
-                </div>
-              );
-            }
-            return null;
-          })}
-        </div>
-      )}
 
       <form
         onSubmit={(e) => {

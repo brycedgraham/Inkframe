@@ -22,6 +22,7 @@ import { useStudio } from '../store/StudioContext.tsx';
 import { assetSrc, assetThumbSrc } from '../store/studioApi.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import { PageArtboard } from './PageArtboard.tsx';
+import { AgentActivityFeed } from './AgentActivityFeed.tsx';
 import { StudioImage } from './StudioImage.tsx';
 
 const STARTER_DIRECTIONS = [
@@ -44,6 +45,8 @@ export function StudioWorkspace() {
     setDirectorDraftInput,
     verboseDirector,
     setVerboseDirector,
+    directorContextMessages,
+    setDirectorContextMessages,
     liveEvents,
     sendDirectorMessage,
     interruptDirector,
@@ -75,15 +78,10 @@ export function StudioWorkspace() {
   const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
-  const liveFeedRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, isDirectorThinking]);
-
-  useEffect(() => {
-    liveFeedRef.current?.scrollTo({ top: liveFeedRef.current.scrollHeight });
-  }, [liveEvents.length]);
+  }, [messages.length, isDirectorThinking, liveEvents.length]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -569,50 +567,10 @@ export function StudioWorkspace() {
             </div>
           )}
 
+          {verboseDirector && liveEvents.length > 0 && <AgentActivityFeed events={liveEvents} />}
+
           <div ref={chatEndRef} />
         </div>
-
-        {/* Live Agent Activity Feed (Verbose) */}
-        {verboseDirector && liveEvents.length > 0 && (
-          <div
-            ref={liveFeedRef}
-            className="shrink-0 max-h-44 overflow-y-auto border-t border-[#262A33] bg-[#0E0F12] px-4 py-2 space-y-1 font-mono text-[11px] leading-relaxed"
-          >
-            <div className="text-[10px] uppercase tracking-wider text-[#646B78]">
-              Live agent activity
-            </div>
-            {liveEvents.map((ev, i) => {
-              if (ev.type === 'thought') {
-                return (
-                  <div key={i} className="text-[#949BA8] italic break-words">
-                    ✳ {ev.text}
-                  </div>
-                );
-              }
-              if (ev.type === 'tool_start') {
-                return (
-                  <div key={i} className="text-[#E5A93B] break-words">
-                    ▸ {ev.name}{' '}
-                    <span className="text-[#6E7685]">
-                      ({JSON.stringify(ev.args).slice(0, 120)})
-                    </span>
-                  </div>
-                );
-              }
-              if (ev.type === 'tool_end') {
-                return (
-                  <div
-                    key={i}
-                    className={`break-words ${ev.status === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
-                  >
-                    {ev.status === 'ok' ? '✓' : '✗'} {ev.name} · {ev.summary} · {ev.durationMs}ms
-                  </div>
-                );
-              }
-              return null;
-            })}
-          </div>
-        )}
 
         {/* Prompt Composer */}
         <form
@@ -692,6 +650,18 @@ export function StudioWorkspace() {
               className="accent-[#E5A93B]"
             />
             Verbose agent feed
+          </label>
+          <label className="mt-2 flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8]">
+            Context window
+            <input
+              type="number"
+              min={4}
+              max={200}
+              value={directorContextMessages}
+              onChange={(e) => setDirectorContextMessages(Number(e.target.value))}
+              className="w-16 bg-[#0E0F12] border border-[#262A33] rounded px-1.5 py-0.5 text-[#F3F4F6] font-mono tabular-nums"
+            />
+            msgs
           </label>
         </form>
       </section>

@@ -90,6 +90,7 @@ const qWorkflows = db.prepare('SELECT * FROM workflows ORDER BY sort ASC');
 const qAssets = db.prepare('SELECT * FROM assets ORDER BY created_at DESC');
 const qMessages = db.prepare('SELECT * FROM messages ORDER BY timestamp ASC');
 const qSettings = db.prepare('SELECT key, value FROM settings');
+const qSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const qAssetPath = db.prepare('SELECT path, mime FROM assets WHERE id = ?');
 
 const upProject = db.prepare(
@@ -160,6 +161,7 @@ export interface ServerState {
   messages: DirectorMessage[];
   preferredLlm: LlmProviderId | null;
   preferredImageProvider: ImageProviderId | null;
+  directorContextMessages: number;
 }
 
 export function getState(): ServerState {
@@ -215,7 +217,14 @@ export function getState(): ServerState {
     messages,
     preferredLlm: (settings.get('preferredLlm') as LlmProviderId) ?? null,
     preferredImageProvider: (settings.get('preferredImageProvider') as ImageProviderId) ?? null,
+    directorContextMessages: Number(settings.get('directorContextMessages')) || 32,
   };
+}
+
+/** Single studio setting by key; undefined when never written. */
+export function getSetting(key: string): string | undefined {
+  const row = qSetting.get(key) as { value: string } | undefined;
+  return row?.value;
 }
 
 export function saveProject(project: StudioProject): void {

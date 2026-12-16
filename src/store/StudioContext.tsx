@@ -78,6 +78,8 @@ interface StudioContextValue {
   setDirectorDraftInput: (text: string) => void;
   verboseDirector: boolean;
   setVerboseDirector: (v: boolean) => void;
+  directorContextMessages: number;
+  setDirectorContextMessages: (n: number) => void;
   liveEvents: DirectorTurnEvent[];
   preferredLlm: LlmProviderId;
   setPreferredLlm: (p: LlmProviderId) => void;
@@ -173,8 +175,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [directorError, setDirectorError] = useState<string | null>(null);
   const [directorDraftInput, setDirectorDraftInput] = useState('');
   const [verboseDirector, setVerboseDirectorState] = useState(
-    () => localStorage.getItem('inkframe-verbose-director') === '1',
+    () => localStorage.getItem('inkframe-verbose-director') !== '0',
   );
+  const [directorContextMessages, setDirectorContextMessagesState] = useState(32);
+
+  const setDirectorContextMessages = useCallback((n: number) => {
+    const clamped = Math.min(200, Math.max(4, Math.floor(n) || 32));
+    setDirectorContextMessagesState(clamped);
+    void putSettings({ directorContextMessages: String(clamped) });
+  }, []);
   const [liveEvents, setLiveEvents] = useState<DirectorTurnEvent[]>([]);
   const setVerboseDirector = useCallback((v: boolean) => {
     localStorage.setItem('inkframe-verbose-director', v ? '1' : '0');
@@ -232,6 +241,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setMessages(state.messages ?? []);
       if (state.preferredLlm) setPreferredLlm(state.preferredLlm);
       if (state.preferredImageProvider) setPreferredImageProvider(state.preferredImageProvider);
+      if (state.directorContextMessages) setDirectorContextMessagesState(state.directorContextMessages);
       if (state.workflows.length) {
         // Persisted stock defaults predate Krea2 becoming the default workflow: adopt the
         // shipped presets wholesale so this studio follows it too. Anything the user edited
@@ -1286,6 +1296,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     setDirectorDraftInput,
     verboseDirector,
     setVerboseDirector,
+    directorContextMessages,
+    setDirectorContextMessages,
     liveEvents,
     preferredLlm,
     setPreferredLlm,

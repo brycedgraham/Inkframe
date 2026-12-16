@@ -16,7 +16,7 @@ import type {
 } from '../shared/types.ts';
 import { executeMcpTool, MCP_TOOLS, type ToolExecutionContext } from './mcpServer.ts';
 import { queueManager } from './queueManager.ts';
-import { getAssetFile, THUMBS_DIR } from './studioStore.ts';
+import { getAssetFile, getSetting, THUMBS_DIR } from './studioStore.ts';
 
 export const DEFAULT_DIRECTOR_SYSTEM_PROMPT = `You are the Art Director & Storyboard Architect inside Inkframe, an LLM-first comic book and illustrated storybook studio powered by SwarmUI MCP tooling.
 
@@ -96,6 +96,15 @@ After every swarm_generate_image, swarm_edit_image, or studio_inspect_asset call
 
 const MAX_STEPS = 16;
 const VISION_WINDOW = 6;
+
+/**
+* How many conversation messages of history each LLM call receives. Studio
+* setting `directorContextMessages` (clamped 4-200); 32 when unset.
+*/
+export function contextMessageLimit(): number {
+  const n = Number(getSetting('directorContextMessages'));
+  return Number.isFinite(n) && n >= 4 ? Math.min(200, Math.floor(n)) : 32;
+}
 
 /** In-flight director turns, so POST /api/director/interrupt can stop them. */
 const activeTurns = new Set<{ controller: AbortController; ctx: ToolExecutionContext }>();
@@ -298,7 +307,7 @@ async function runOpenAiLoop(
     }
   };
 
-  for (const m of req.messages.slice(-14)) {
+  for (const m of req.messages.slice(-contextMessageLimit())) {
     const ids = m.role === 'user' ? (m.attachmentAssetIds ?? []) : [];
     const marker = ids.length ? attachmentMarker(ids) : '';
     const imgs = visionEnabled()
@@ -503,7 +512,7 @@ async function runGeminiLoop(
     }
   };
 
-  for (const m of req.messages.slice(-14)) {
+  for (const m of req.messages.slice(-contextMessageLimit())) {
     const ids = m.role === 'user' ? (m.attachmentAssetIds ?? []) : [];
     const marker = ids.length ? attachmentMarker(ids) : '';
     const imgs = visionEnabled()
