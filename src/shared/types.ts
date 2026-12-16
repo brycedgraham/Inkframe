@@ -167,6 +167,8 @@ export interface DirectorTurnResult {
   createdJobs: GenerationJob[];
   createdAssets: GeneratedAsset[];
   providerUsed: string;
+  /** True when the turn was stopped by POST /api/director/interrupt. */
+  interrupted?: boolean;
 }
 
 export type DirectorTurnEvent =

@@ -37,6 +37,7 @@ export function QueueAssetsDashboard() {
     preferredImageProvider,
     enqueueManualGeneration,
     cancelJob,
+    cancelAllJobs,
     retryJob,
     toggleFavoriteAsset,
     deleteAsset,
@@ -517,13 +518,25 @@ export function QueueAssetsDashboard() {
 
         {/* Section 1: Generation Queue & Execution History */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
               Active Queue & Run History
             </h2>
-            <span className="text-xs text-[#949BA8] font-mono tabular-nums">
-              {jobs.length} job{jobs.length === 1 ? '' : 's'} recorded this session
-            </span>
+            <div className="flex items-center gap-3">
+              {jobs.some((j) => j.status === 'queued' || j.status === 'running') && (
+                <button
+                  type="button"
+                  onClick={() => void cancelAllJobs()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#DC2626] hover:bg-[#DC2626]/10 border border-[#DC2626]/40 rounded transition-colors"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Cancel all
+                </button>
+              )}
+              <span className="text-xs text-[#949BA8] font-mono tabular-nums">
+                {jobs.length} job{jobs.length === 1 ? '' : 's'} recorded this session
+              </span>
+            </div>
           </div>
 
           <div className="border border-[#262A33] rounded-lg bg-[#16181D] overflow-x-auto">

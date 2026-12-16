@@ -299,6 +299,7 @@ await test('swarm_edit_image: editing-preset defaults, live catalog model match,
   const uriB = await seedAsset('asset-edit-b', 640, 640, 'jpeg');
   liveSdModels = [
     { name: 'J/Anima/anima_baseV10.safetensors', title: 'Anima Base V10', architecture: 'Anima / Cosmos' },
+    { name: 'MiniMax/MiniMax-H3-Image.safetensors', title: 'MiniMax H3 Image', architecture: 'MiniMax H3 Image' },
     { name: 'Qwen/Qwen-Image-Edit-2511.safetensors', title: 'Qwen Image Edit 2511', architecture: 'Qwen-Image' },
     { name: 'Qwen/Qwen-Image-Edit-2511-Turbo.safetensors', title: 'Qwen Image Edit 2511 Turbo', architecture: 'Qwen-Image' },
   ];
@@ -318,15 +319,15 @@ await test('swarm_edit_image: editing-preset defaults, live catalog model match,
 
   assert.equal(outcome.status, 'ok', outcome.summary);
   const body = lastGenCall().body;
-  assert.equal(body.model, 'Qwen/Qwen-Image-Edit-2511.safetensors', 'preset model matched against live catalog');
+  assert.equal(body.model, 'MiniMax/MiniMax-H3-Image.safetensors', 'preset model matched against live catalog');
   assert.deepEqual(body.promptimages, [uriA, uriB]);
-  assert.equal(body.steps, 8);
+  assert.equal(body.steps, 6);
   assert.equal(body.cfgscale, 1.0);
   assert.equal(body.sampler, 'euler');
   assert.equal(body.scheduler, 'simple');
   assert.ok(!('negativeprompt' in body));
-  assert.equal(body.width, 1632, 'primary reference aspect scaled to the preset 2.0 MP budget');
-  assert.equal(body.height, 1216);
+  assert.equal(body.width, 2304, 'primary reference aspect scaled to the preset 4.0 MP budget');
+  assert.equal(body.height, 1728);
 
   const job = ctx.createdJobs[0];
   assert.equal(job.params.mode, 'edit');

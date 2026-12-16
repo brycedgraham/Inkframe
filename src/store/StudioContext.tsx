@@ -116,6 +116,7 @@ interface StudioContextValue {
 
   // Actions
   sendDirectorMessage: (text: string, attachments?: GeneratedAsset[]) => Promise<void>;
+  interruptDirector: () => Promise<void>;
   iteratePanelInDirector: (pageId: string, panel: PanelData) => void;
   iterateAssetInDirector: (asset: GeneratedAsset) => void;
   updateProjectMeta: (patch: Partial<Pick<StudioProject, 'title' | 'subtitle' | 'systemPrompt' | 'defaultStylePrompt'>>) => void;
@@ -133,6 +134,7 @@ interface StudioContextValue {
     options?: { title?: string; targetPageId?: string; targetPanelId?: string; provider?: ImageProviderId },
   ) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
+  cancelAllJobs: () => Promise<void>;
   retryJob: (jobId: string) => Promise<void>;
   toggleFavoriteAsset: (assetId: string) => void;
   deleteAsset: (assetId: string) => void;
@@ -1045,6 +1047,23 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [showToast],
   );
 
+  const interruptDirector = useCallback(async () => {
+    await fetch('/api/director/interrupt', { method: 'POST' });
+  }, []);
+
+  const cancelAllJobs = useCallback(async () => {
+    const res = await fetch('/api/queue/cancel-all', { method: 'POST' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const cancelled: GenerationJob[] = data.jobs ?? [];
+    if (!cancelled.length) {
+      showToast('No queued or running jobs to cancel.');
+      return;
+    }
+    setJobs((prev) => prev.map((j) => cancelled.find((c) => c.id === j.id) ?? j));
+    showToast(`Cancelled ${cancelled.length} job${cancelled.length === 1 ? '' : 's'}.`);
+  }, [showToast]);
+
   const retryJob = useCallback(
     async (jobId: string) => {
       const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
@@ -1310,7 +1329,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     deleteTextElement,
     enqueueManualGeneration,
     cancelJob,
+    cancelAllJobs,
     retryJob,
+    interruptDirector,
     toggleFavoriteAsset,
     deleteAsset,
     uploadLocalAsset,

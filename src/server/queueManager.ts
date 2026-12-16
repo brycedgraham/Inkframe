@@ -106,6 +106,7 @@ export class QueueManager {
   private jobs: GenerationJob[] = [];
   private assets = new Map<string, GeneratedAsset>();
   private running = false;
+  private runningControllers = new Map<string, AbortController>();
 
   public listJobs(): GenerationJob[] {
     return [...this.jobs];
@@ -175,6 +176,8 @@ export class QueueManager {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) {
       return null;
     }
+    // Abort the in-flight SwarmUI/OpenAI request so a running job stops too.
+    this.runningControllers.get(job.id)?.abort();
     job.status = 'cancelled';
     job.completedAt = new Date().toISOString();
     const waiter = this.waiters.get(job.id);
@@ -183,6 +186,16 @@ export class QueueManager {
       waiter.resolve({ job });
     }
     return job;
+  }
+
+  /** Cancel every queued and running job (Stop-all for the queue dashboard). */
+  public cancelAll(): GenerationJob[] {
+    const cancelled: GenerationJob[] = [];
+    for (const job of this.jobs) {
+      const cancelledJob = this.cancelJob(job.id);
+      if (cancelledJob) cancelled.push(cancelledJob);
+    }
+    return cancelled;
   }
 
   public retryJob(id: string): { job: GenerationJob; completion: Promise<{ job: GenerationJob; asset?: GeneratedAsset }> } | null {
@@ -204,12 +217,14 @@ export class QueueManager {
 
     this.running = true;
     const startMs = Date.now();
+    const controller = new AbortController();
+    this.runningControllers.set(next.id, controller);
     next.status = 'running';
     next.startedAt = new Date().toISOString();
 
     let createdAsset: GeneratedAsset | undefined;
     try {
-      const result = await runImageGeneration(next.params, next.provider);
+      const result = await runImageGeneration(next.params, next.provider, controller.signal);
       if ((next.status as string) !== 'cancelled') {
         next.params = { ...next.params, seed: result.seedUsed };
         const assetId = `asset-${crypto.randomUUID().slice(0, 8)}`;
@@ -260,6 +275,7 @@ export class QueueManager {
         next.durationMs = Date.now() - startMs;
       }
     } finally {
+      this.runningControllers.delete(next.id);
       const waiter = this.waiters.get(next.id);
       if (waiter) {
         this.waiters.delete(next.id);

@@ -96,6 +96,37 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
     ],
   },
   {
+    // First editing preset = default editor for swarm_edit_image when no
+    // editing workflow is active (MiniMax-H3 renders ~3-4 min vs 6+ for Qwen2.1).
+    id: 'wf-edit-minimax-h3',
+    name: 'MiniMax H3 Image Edit',
+    architecture: 'MiniMax H3 Image',
+    mode: 'edit',
+    description:
+      'MiniMax-H3-Image instruction editing preset (CFG 1.0, 6 steps, Euler/Simple) for natural-language restyle and compositing passes.',
+    baseConfig: {
+      model: 'MiniMax/MiniMax-H3-Image.safetensors',
+      negativePrompt: '',
+      cfgScale: 1.0,
+      steps: 6,
+      sampler: 'euler',
+      scheduler: 'simple',
+      width: 1024,
+      height: 1024,
+      defaultMegapixels: 4.0,
+      dimensionMultiple: 32,
+      maxDimension: 6272,
+    },
+    subflows: [
+      {
+        id: 'sf-edit-minimax-h3',
+        name: 'Instruction Edit Pass',
+        description: 'Natural-language edit and multi-reference compositing instructions.',
+        loras: [],
+      },
+    ],
+  },
+  {
     id: 'wf-edit-qwen-base',
     name: 'Qwen-Image Edit (Base)',
     architecture: 'Qwen-Image Edit',
@@ -150,35 +181,6 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
         id: 'sf-edit-qwen-turbo',
         name: 'Rapid Edit Pass',
         description: '8-step distilled editing for fast draft revisions of an existing asset.',
-        loras: [],
-      },
-    ],
-  },
-  {
-    id: 'wf-edit-minimax-h3',
-    name: 'MiniMax H3 Image Edit',
-    architecture: 'MiniMax H3 Image',
-    mode: 'edit',
-    description:
-      'MiniMax-H3-Image instruction editing preset (CFG 1.0, 6 steps, Euler/Simple) for natural-language restyle and compositing passes.',
-    baseConfig: {
-      model: 'MiniMax/MiniMax-H3-Image.safetensors',
-      negativePrompt: '',
-      cfgScale: 1.0,
-      steps: 6,
-      sampler: 'euler',
-      scheduler: 'simple',
-      width: 1024,
-      height: 1024,
-      defaultMegapixels: 4.0,
-      dimensionMultiple: 32,
-      maxDimension: 6272,
-    },
-    subflows: [
-      {
-        id: 'sf-edit-minimax-h3',
-        name: 'Instruction Edit Pass',
-        description: 'Natural-language edit and multi-reference compositing instructions.',
         loras: [],
       },
     ],

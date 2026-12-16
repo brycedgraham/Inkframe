@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Send,
   SlidersHorizontal,
+  Square,
   Wrench,
   X,
 } from 'lucide-react';
@@ -45,6 +46,7 @@ export function StudioWorkspace() {
     setVerboseDirector,
     liveEvents,
     sendDirectorMessage,
+    interruptDirector,
     preferredLlm,
     setPreferredLlm,
     preferredImageProvider,
@@ -527,7 +529,15 @@ export function StudioWorkspace() {
           {isDirectorThinking && (
             <div className="flex items-center gap-3 px-4 py-3 rounded-lg bg-[#16181D] border border-[#262A33] text-xs text-[#949BA8]">
               <Loader2 className="w-4 h-4 text-[#E5A93B] animate-spin shrink-0" />
-              <span>Art Director is planning panels and executing MCP tools…</span>
+              <span className="flex-1">Art Director is planning panels and executing MCP tools…</span>
+              <button
+                type="button"
+                onClick={() => void interruptDirector()}
+                className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#FCA5A5] hover:bg-[#DC2626]/10 border border-[#DC2626]/40 rounded transition-colors shrink-0"
+              >
+                <Square className="w-3 h-3" />
+                Stop
+              </button>
             </div>
           )}
 

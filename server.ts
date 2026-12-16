@@ -5,7 +5,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
-import { DEFAULT_DIRECTOR_SYSTEM_PROMPT, runDirectorTurn } from './src/server/directorAgent.ts';
+import { DEFAULT_DIRECTOR_SYSTEM_PROMPT, interruptDirectorTurns, runDirectorTurn } from './src/server/directorAgent.ts';
 import { handleMcpJsonRpc, getMcpLogs, MCP_TOOLS } from './src/server/mcpServer.ts';
 import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
 import { queueManager } from './src/server/queueManager.ts';
@@ -142,6 +142,11 @@ async function startServer() {
     res.end();
   });
 
+  // 2b. Stop the in-flight Art Director turn (LLM calls + jobs it owns)
+  app.post('/api/director/interrupt', (_req, res) => {
+    res.json({ interrupted: interruptDirectorTurns() });
+  });
+
   // 3. Generation Queue & Direct Enqueue
   app.get('/api/queue', (_req, res) => {
     res.json({
@@ -188,6 +193,10 @@ async function startServer() {
       return;
     }
     res.json({ job: cancelled });
+  });
+
+  app.post('/api/queue/cancel-all', (_req, res) => {
+    res.json({ jobs: queueManager.cancelAll() });
   });
 
   app.post('/api/queue/:id/retry', (req, res) => {

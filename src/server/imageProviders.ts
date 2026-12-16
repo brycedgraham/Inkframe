@@ -124,7 +124,10 @@ function getOpenAiBaseUrl(): string {
   }
 }
 
-async function generateWithOpenAI(params: GenerationParams): Promise<{ dataUrl: string; seedUsed: number }> {
+async function generateWithOpenAI(
+  params: GenerationParams,
+  signal?: AbortSignal,
+): Promise<{ dataUrl: string; seedUsed: number }> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('OPENAI_API_KEY is not configured in server environment variables.');
@@ -161,6 +164,7 @@ async function generateWithOpenAI(params: GenerationParams): Promise<{ dataUrl: 
       size,
       response_format: 'b64_json',
     }),
+    signal,
   });
 
   if (!response.ok) {
@@ -217,12 +221,13 @@ export function resolveImageProvider(requested?: ImageProviderId): Exclude<Image
 export async function runImageGeneration(
   params: GenerationParams,
   provider: Exclude<ImageProviderId, 'auto'>,
+  signal?: AbortSignal,
 ): Promise<{ dataUrl: string; seedUsed: number }> {
   if (provider === 'swarmui') {
-    return swarmuiClient.generateText2Image(params);
+    return swarmuiClient.generateText2Image(params, signal);
   }
   if (provider === 'openai') {
-    return generateWithOpenAI(params);
+    return generateWithOpenAI(params, signal);
   }
   // Explicit Storyboard Draft mode (slight natural pacing so queue status transition is observable)
   const seedUsed = params.seed >= 0 ? Math.floor(params.seed) : Math.floor(Math.random() * 2147483647);

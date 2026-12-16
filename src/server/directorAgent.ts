@@ -15,6 +15,7 @@ import type {
   WorkspaceSnapshot,
 } from '../shared/types.ts';
 import { executeMcpTool, MCP_TOOLS, type ToolExecutionContext } from './mcpServer.ts';
+import { queueManager } from './queueManager.ts';
 import { getAssetFile, THUMBS_DIR } from './studioStore.ts';
 
 export const DEFAULT_DIRECTOR_SYSTEM_PROMPT = `You are the Art Director & Storyboard Architect inside Inkframe, an LLM-first comic book and illustrated storybook studio powered by SwarmUI MCP tooling.
@@ -95,6 +96,22 @@ After every swarm_generate_image, swarm_edit_image, or studio_inspect_asset call
 
 const MAX_STEPS = 16;
 const VISION_WINDOW = 6;
+
+/** In-flight director turns, so POST /api/director/interrupt can stop them. */
+const activeTurns = new Set<{ controller: AbortController; ctx: ToolExecutionContext }>();
+
+/** Abort every in-flight director turn and cancel the queue jobs it still owns. */
+export function interruptDirectorTurns(): number {
+  let count = 0;
+  for (const turn of activeTurns) {
+    turn.controller.abort();
+    for (const job of turn.ctx.createdJobs) {
+      queueManager.cancelJob(job.id);
+    }
+    count++;
+  }
+  return count;
+}
 
 function visionEnabled(): boolean {
   return process.env.DIRECTOR_VISION?.trim() !== '0';
@@ -258,7 +275,8 @@ async function runOpenAiLoop(
   ctx: ToolExecutionContext,
   toolTraces: ToolCallTrace[],
   onEvent?: TurnEventSink,
-): Promise<{ reply: string; providerUsed: string }> {
+  signal?: AbortSignal,
+): Promise<{ reply: string; providerUsed: string; interrupted?: boolean }> {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('OPENAI_API_KEY is not configured in server Secrets.');
@@ -319,6 +337,7 @@ async function runOpenAiLoop(
   };
 
   for (let step = 0; step < MAX_STEPS; step++) {
+    if (signal?.aborted) break;
     const postChat = () =>
       fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -332,8 +351,15 @@ async function runOpenAiLoop(
           tools,
           tool_choice: 'auto',
         }),
+        signal,
       });
-    let response = await postChat();
+    let response: Response;
+    try {
+      response = await postChat();
+    } catch (err) {
+      if (signal?.aborted) break;
+      throw err;
+    }
     if (!response.ok && response.status === 400 && chatMessages.some((m) => Array.isArray(m.content))) {
       // Endpoint rejected image parts: strip them and retry once, text-only.
       for (const m of chatMessages) {
@@ -342,7 +368,12 @@ async function runOpenAiLoop(
         }
       }
       onEvent?.({ type: 'thought', text: 'Endpoint rejected image parts; continuing text-only for this turn.' });
-      response = await postChat();
+      try {
+        response = await postChat();
+      } catch (err) {
+        if (signal?.aborted) break;
+        throw err;
+      }
     }
 
     if (!response.ok) {
@@ -441,6 +472,9 @@ async function runOpenAiLoop(
     }
   }
 
+  if (signal?.aborted) {
+    return { reply: 'Director turn interrupted.', providerUsed: `OpenAI (${model})`, interrupted: true };
+  }
   return {
     reply: 'Completed the requested storyboard and generation tool steps. Inspect the updated canvas and queue to continue iterating.',
     providerUsed: `OpenAI (${model})`,
@@ -452,7 +486,8 @@ async function runGeminiLoop(
   ctx: ToolExecutionContext,
   toolTraces: ToolCallTrace[],
   onEvent?: TurnEventSink,
-): Promise<{ reply: string; providerUsed: string }> {
+  signal?: AbortSignal,
+): Promise<{ reply: string; providerUsed: string; interrupted?: boolean }> {
   const ai = createGeminiClient();
   const model = 'gemini-4-hydrogen';
   const systemInstruction = buildSystemInstruction(req.systemPrompt, req.workspace);
@@ -491,6 +526,7 @@ async function runGeminiLoop(
   }
 
   for (let step = 0; step < MAX_STEPS; step++) {
+    if (signal?.aborted) break;
     const response = await ai.models.generateContent({
       model,
       contents,
@@ -590,6 +626,9 @@ async function runGeminiLoop(
     }
   }
 
+  if (signal?.aborted) {
+    return { reply: 'Director turn interrupted.', providerUsed: 'Gemini (gemini-4-hydrogen)', interrupted: true };
+  }
   return {
     reply: 'Completed all storyboard and generation tool calls. Check the Page Canvas and Queue to review or refine any panel.',
     providerUsed: 'Gemini (gemini-4-hydrogen)',
@@ -637,10 +676,18 @@ export async function runDirectorTurn(
     chosen = hasOpenAi ? 'openai' : hasGemini ? 'gemini' : 'openai';
   }
 
-  const outcome =
-    chosen === 'openai'
-      ? await runOpenAiLoop(req, ctx, toolTraces, onEvent)
-      : await runGeminiLoop(req, ctx, toolTraces, onEvent);
+  const controller = new AbortController();
+  const turn = { controller, ctx };
+  activeTurns.add(turn);
+  let outcome: { reply: string; providerUsed: string; interrupted?: boolean };
+  try {
+    outcome =
+      chosen === 'openai'
+        ? await runOpenAiLoop(req, ctx, toolTraces, onEvent, controller.signal)
+        : await runGeminiLoop(req, ctx, toolTraces, onEvent, controller.signal);
+  } finally {
+    activeTurns.delete(turn);
+  }
 
   return {
     reply: outcome.reply,
@@ -649,5 +696,6 @@ export async function runDirectorTurn(
     createdJobs: ctx.createdJobs,
     createdAssets: ctx.createdAssets,
     providerUsed: outcome.providerUsed,
+    interrupted: controller.signal.aborted ? true : undefined,
   };
 }

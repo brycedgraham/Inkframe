@@ -34,6 +34,7 @@ Prompt tags (placed inside the prompt string; text after a tag applies to that t
 
 Editing & fixes:
 - Editing checkpoints follow plain-language instructions, not tags: state what to change AND what to keep; order reference_asset_ids deliberately (index 0 is primary, max 4); omit width/height to follow the primary reference's aspect ratio at the preset's megapixel budget.
+- swarm_edit_image runs on the active workflow when it is an editing preset, otherwise the first editing preset (MiniMax H3 is the shipped default edit model). Switch editors or stack editor LoRAs with studio_select_workflow and studio_add_lora_to_subflow like any other model.
 - Local fix on an existing asset with a non-editing model: swarm_generate_image with init_asset_id, init_image_creativity 0 and a <segment:...> prompt; omit width/height. Do not use region/object/segment tags on editing models.
 - Review each generated image against the prompt; apply at most 2 refinement attempts per asset, then report what remains.`;
 
@@ -146,7 +147,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     name: 'swarm_edit_image',
     category: 'swarmui',
     description:
-      'Instruction-based image editing on editing checkpoints (Qwen-Image Edit, MiniMax H3): pass 1–4 existing studio assets as ordered references and describe in plain language what to change and what to keep. Index 0 is the primary image whose composition and aspect ratio the output follows. Defaults to an editing preset — never a generation workflow.',
+      'Instruction-based image editing on editing checkpoints (MiniMax H3, Qwen-Image Edit): pass 1–4 existing studio assets as ordered references and describe in plain language what to change and what to keep. Index 0 is the primary image whose composition and aspect ratio the output follows. Runs on the active workflow when it is an editing preset, otherwise the first editing preset (MiniMax H3) — never a generation workflow.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -568,15 +569,24 @@ export async function executeMcpTool(
         const targetPageId = typeof args.target_page_id === 'string' ? args.target_page_id : undefined;
         const targetPanelId = typeof args.target_panel_id === 'string' ? args.target_panel_id : undefined;
 
-        // Editing presets only — never the Anima/Krea2 generation defaults.
+        // Editing presets only — never the Anima/Krea2 generation defaults. The
+        // active workflow wins when it is an editing preset, so creators can
+        // switch editors and stack editor LoRAs exactly like other models.
         const workflows = ctx.workflows?.length ? ctx.workflows : DEFAULT_WORKFLOW_PRESETS;
         const editPresets = workflows.filter((w) => w.mode === 'edit');
         const presetPool = editPresets.length ? editPresets : DEFAULT_WORKFLOW_PRESETS.filter((w) => w.mode === 'edit');
-        const preset = presetPool[0];
+        const activeEdit = ctx.activeWorkflowId
+          ? workflows.find((w) => w.id === ctx.activeWorkflowId && w.mode === 'edit')
+          : undefined;
+        const preset = activeEdit ?? presetPool[0];
         if (!preset) {
           throw new Error('No instruction-editing workflow presets are configured.');
         }
-        const resolved = resolveWorkflowConfig(preset, preset.subflows[0]);
+        const subflow =
+          preset === activeEdit && ctx.activeSubflowId
+            ? (preset.subflows.find((s) => s.id === ctx.activeSubflowId) ?? preset.subflows[0])
+            : preset.subflows[0];
+        const resolved = resolveWorkflowConfig(preset, subflow);
 
         // Model choice: explicit arg > SWARMUI_EDIT_MODEL > live-catalog match of the preset model > preset default.
         const envModel = process.env.SWARMUI_EDIT_MODEL?.trim();

@@ -170,7 +170,12 @@ export class SwarmUIClient {
     return headers;
   }
 
-  private async postJson<T>(route: string, body: Record<string, unknown>, timeoutMs = 15000): Promise<T> {
+  private async postJson<T>(
+    route: string,
+    body: Record<string, unknown>,
+    timeoutMs = 15000,
+    externalSignal?: AbortSignal,
+  ): Promise<T> {
     const baseUrl = getValidatedSwarmBaseUrl();
     if (!baseUrl) {
       throw new Error('SWARMUI_BASE_URL is not configured in server environment variables.');
@@ -178,6 +183,11 @@ export class SwarmUIClient {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     try {
       const response = await fetch(`${baseUrl}/API/${route}`, {
         method: 'POST',
@@ -192,6 +202,7 @@ export class SwarmUIClient {
       return (await response.json()) as T;
     } finally {
       clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -375,7 +386,10 @@ export class SwarmUIClient {
     }
   }
 
-  public async generateText2Image(params: GenerationParams): Promise<{ dataUrl: string; seedUsed: number }> {
+  public async generateText2Image(
+    params: GenerationParams,
+    signal?: AbortSignal,
+  ): Promise<{ dataUrl: string; seedUsed: number }> {
     const baseUrl = getValidatedSwarmBaseUrl();
     if (!baseUrl) {
       throw new Error(
@@ -470,6 +484,7 @@ export class SwarmUIClient {
       'GenerateText2Image',
       payload,
       getGenerateTimeoutMs(),
+      signal,
     );
 
     if (data.error) {
@@ -491,7 +506,7 @@ export class SwarmUIClient {
       throw new Error('SwarmUI returned an unexpected image origin.');
     }
 
-    const imgRes = await fetch(imageUrl.toString(), { headers: this.getHeaders() });
+    const imgRes = await fetch(imageUrl.toString(), { headers: this.getHeaders(), signal });
     if (!imgRes.ok) {
       throw new Error(`Failed to fetch generated image from SwarmUI (${imgRes.status}).`);
     }
