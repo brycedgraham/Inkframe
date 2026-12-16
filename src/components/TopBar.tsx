@@ -1,5 +1,17 @@
 import React, { useRef, useState } from 'react';
-import { Download, FileJson, FilePlus, Image as ImageIcon, RotateCcw, Upload, X } from 'lucide-react';
+import {
+  Download,
+  FileJson,
+  FilePlus,
+  FolderOpen,
+  Image as ImageIcon,
+  Library,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useStudio, type NavTab } from '../store/StudioContext.tsx';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 
@@ -23,9 +35,16 @@ export function TopBar() {
     resetDemoProject,
     startBlankProject,
     showToast,
+    savedProjects,
+    refreshProjects,
+    saveCurrentProject,
+    loadSavedProject,
+    deleteSavedProject,
   } = useStudio();
   const [exportOpen, setExportOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
+  const [savingProject, setSavingProject] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleExportCurrentPng = async () => {
@@ -102,8 +121,19 @@ export function TopBar() {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary CTA */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: primary CTAs */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              void refreshProjects();
+              setProjectsOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#F3F4F6] bg-[#1D2028] hover:bg-[#252934] border border-[#262A33] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93B] focus-visible:outline-offset-2"
+          >
+            <Library className="w-3.5 h-3.5 text-[#E5A93B]" />
+            Projects
+          </button>
           <button
             type="button"
             onClick={() => setExportOpen(true)}
@@ -113,6 +143,121 @@ export function TopBar() {
           </button>
         </div>
       </header>
+
+      {projectsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="projects-dialog-title"
+        >
+          <div className="w-full max-w-lg bg-[#16181D] border border-[#262A33] rounded-lg p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="projects-dialog-title" className="font-display text-lg font-semibold text-[#F3F4F6]">
+                  Project Navigator
+                </h2>
+                <p className="mt-1 text-xs text-[#949BA8]">
+                  Saved storybooks and comics live in the studio database.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProjectsOpen(false)}
+                aria-label="Close project navigator"
+                className="p-1.5 text-[#949BA8] hover:text-[#F3F4F6] rounded-md hover:bg-[#1D2028] transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={savingProject}
+              onClick={async () => {
+                setSavingProject(true);
+                await saveCurrentProject();
+                setSavingProject(false);
+              }}
+              className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left bg-[#1D2028] hover:bg-[#252934] border border-[#262A33] rounded-md transition-colors disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <Save className="w-4 h-4 text-[#E5A93B] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[#F3F4F6] truncate">
+                    {savingProject ? 'Saving…' : 'Save Current Project'}
+                  </div>
+                  <div className="text-xs text-[#949BA8] truncate">
+                    {project.title.trim() || 'Untitled Project'} · {project.pages.length} page
+                    {project.pages.length === 1 ? '' : 's'}
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {savedProjects.length === 0 && (
+                <p className="text-xs text-[#949BA8] px-1">
+                  No saved projects yet — use “Save Current Project” above.
+                </p>
+              )}
+              {savedProjects.map((p) => {
+                const isOpen = p.id === project.id;
+                return (
+                  <div
+                    key={p.id}
+                    className={`flex items-center justify-between gap-3 px-4 py-3 border rounded-md ${
+                      isOpen
+                        ? 'border-[#E5A93B]/50 bg-[#1D2028]'
+                        : 'border-[#262A33] bg-[#1D2028] hover:bg-[#252934]'
+                    } transition-colors`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <FolderOpen
+                        className={`w-4 h-4 shrink-0 ${isOpen ? 'text-[#E5A93B]' : 'text-[#949BA8]'}`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-[#F3F4F6] truncate">
+                          {p.title}
+                          {isOpen && (
+                            <span className="ml-2 text-[10px] font-semibold uppercase tracking-wide text-[#E5A93B]">
+                              Open
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#949BA8] truncate">
+                          {p.pageCount} page{p.pageCount === 1 ? '' : 's'} · saved{' '}
+                          {new Date(p.updatedAt).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void loadSavedProject(p.id);
+                          setProjectsOpen(false);
+                        }}
+                        className="px-2.5 py-1.5 text-xs font-medium text-[#F3F4F6] bg-[#252934] hover:bg-[#2E3340] border border-[#262A33] rounded-md transition-colors whitespace-nowrap"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteSavedProject(p.id)}
+                        aria-label={`Delete ${p.title}`}
+                        className="p-1.5 text-[#949BA8] hover:text-[#F3F4F6] rounded-md hover:bg-[#252934] transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {exportOpen && (
         <div

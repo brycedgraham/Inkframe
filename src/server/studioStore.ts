@@ -222,6 +222,45 @@ export function saveProject(project: StudioProject): void {
   upProject.run(project.id, project.title, JSON.stringify(project), new Date().toISOString());
 }
 
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  pageCount: number;
+  updatedAt: string;
+}
+
+const qProjectSummaries = db.prepare(
+  'SELECT id, title, data, updated_at FROM projects ORDER BY updated_at DESC',
+);
+const qProjectDataById = db.prepare('SELECT data FROM projects WHERE id = ?');
+const delProjectRow = db.prepare('DELETE FROM projects WHERE id = ?');
+
+export function listProjects(): ProjectSummary[] {
+  return (qProjectSummaries.all() as { id: string; title: string; data: string; updated_at: string }[])
+    .map((row) => {
+      let title = row.title;
+      let pageCount = 0;
+      try {
+        const parsed = JSON.parse(row.data) as { title?: string; pages?: unknown[] };
+        if (typeof parsed.title === 'string' && parsed.title.trim()) title = parsed.title;
+        if (Array.isArray(parsed.pages)) pageCount = parsed.pages.length;
+      } catch {
+        // Corrupt row: fall back to the indexed title with an unknown page count.
+      }
+      return { id: row.id, title, pageCount, updatedAt: row.updated_at };
+    });
+}
+
+export function getProjectById(id: string): StudioProject | null {
+  const row = qProjectDataById.get(id) as { data: string } | undefined;
+  if (!row) return null;
+  return JSON.parse(row.data) as StudioProject;
+}
+
+export function deleteProject(id: string): void {
+  delProjectRow.run(id);
+}
+
 function writeWorkflows(
   workflows: WorkflowPreset[],
   activeWorkflowId: string | null,

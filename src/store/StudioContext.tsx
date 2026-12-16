@@ -39,13 +39,17 @@ import type {
 } from '../shared/types.ts';
 import {
   deleteAssetRemote,
+  deleteProjectRemote,
+  fetchProjectById,
   fetchState,
   importState,
+  listProjects,
   postAsset,
   putMessages,
   putProject,
   putSettings,
   putWorkflows,
+  type ProjectSummary,
 } from './studioApi.ts';
 import { loadPersistedState } from './studioDb.ts';
 
@@ -144,6 +148,13 @@ interface StudioContextValue {
   resetDemoProject: () => Promise<void>;
   startBlankProject: () => Promise<void>;
   refreshServerState: () => Promise<void>;
+
+  // Saved-project library
+  savedProjects: ProjectSummary[];
+  refreshProjects: () => Promise<void>;
+  saveCurrentProject: () => Promise<void>;
+  loadSavedProject: (id: string) => Promise<void>;
+  deleteSavedProject: (id: string) => Promise<void>;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -181,6 +192,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncedAssetsRef = useRef<Map<string, GeneratedAsset>>(new Map());
+  const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -1171,6 +1183,57 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [showToast],
   );
 
+  const refreshProjects = useCallback(async () => {
+    try {
+      const { projects } = await listProjects();
+      setSavedProjects(projects);
+    } catch {
+      // Navigator list is best-effort; keep the previous listing on failure.
+    }
+  }, []);
+
+  // Populate the saved-project navigator once the server store is reachable.
+  useEffect(() => {
+    if (hydrated) void refreshProjects();
+  }, [hydrated, refreshProjects]);
+
+  const saveCurrentProject = useCallback(async () => {
+    try {
+      await putProject(project);
+      await refreshProjects();
+      showToast(`Saved "${project.title.trim() || 'Untitled Project'}" to the studio database.`);
+    } catch {
+      showToast('Save failed — is the studio server running?');
+    }
+  }, [project, refreshProjects, showToast]);
+
+  const loadSavedProject = useCallback(
+    async (id: string) => {
+      try {
+        const { project: loaded } = await fetchProjectById(id);
+        setProject(loaded);
+        setActivePageId(loaded.pages?.[0]?.id ?? '');
+        showToast(`Loaded "${loaded.title.trim() || 'Untitled Project'}".`);
+      } catch {
+        showToast('Could not load that project.');
+      }
+    },
+    [showToast],
+  );
+
+  const deleteSavedProject = useCallback(
+    async (id: string) => {
+      try {
+        await deleteProjectRemote(id);
+        await refreshProjects();
+        showToast('Deleted saved project.');
+      } catch {
+        showToast('Delete failed.');
+      }
+    },
+    [refreshProjects, showToast],
+  );
+
   const resetDemoProject = useCallback(async () => {
     setProject(STARTER_PROJECT);
     setActivePageId(STARTER_PROJECT.pages[0].id);
@@ -1258,6 +1321,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     resetDemoProject,
     startBlankProject,
     refreshServerState,
+    savedProjects,
+    refreshProjects,
+    saveCurrentProject,
+    loadSavedProject,
+    deleteSavedProject,
   };
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

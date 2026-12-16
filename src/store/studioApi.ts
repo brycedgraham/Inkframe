@@ -31,6 +31,22 @@ export const putProject = (project: StudioProject) =>
     body: JSON.stringify({ project }),
   }).then(json);
 
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  pageCount: number;
+  updatedAt: string;
+}
+
+export const listProjects = (): Promise<{ projects: ProjectSummary[] }> =>
+  fetch('/api/projects').then(json);
+
+export const fetchProjectById = (id: string): Promise<{ project: StudioProject }> =>
+  fetch(`/api/projects/${encodeURIComponent(id)}`).then(json);
+
+export const deleteProjectRemote = (id: string) =>
+  fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(json);
+
 export const putWorkflows = (
   workflows: WorkflowPreset[],
   activeWorkflowId: string | null,

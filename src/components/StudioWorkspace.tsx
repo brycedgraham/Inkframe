@@ -130,7 +130,14 @@ export function StudioWorkspace() {
               Art Director
             </h1>
             <div className="mt-0.5 flex items-center gap-2 text-xs text-[#949BA8] flex-wrap">
-              <span>{project.title}</span>
+              <input
+                type="text"
+                value={project.title}
+                onChange={(e) => updateProjectMeta({ title: e.target.value })}
+                placeholder="Untitled Project"
+                aria-label="Project title"
+                className="bg-[#0E0F12] border border-[#262A33] hover:border-[#3A4050] focus:border-[#E5A93B] rounded-md px-2.5 py-1 text-xs font-medium text-[#F3F4F6] w-56 outline-none transition-colors"
+              />
               <span aria-hidden="true">·</span>
               <span>{activeProviderLabel}</span>
               <span aria-hidden="true">·</span>

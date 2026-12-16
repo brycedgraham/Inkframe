@@ -11,9 +11,12 @@ import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
 import { queueManager } from './src/server/queueManager.ts';
 import {
   deleteAsset,
+  deleteProject,
   getAssetFile,
+  getProjectById,
   getState,
   importState,
+  listProjects,
   saveAssets,
   saveMessages,
   saveProject,
@@ -254,6 +257,24 @@ async function startServer() {
     const body = req.body as { project?: unknown };
     if (!body.project) return void res.status(400).json({ error: 'project required' });
     saveProject(body.project as Parameters<typeof saveProject>[0]);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/projects', (_req, res) => {
+    res.json({ projects: listProjects() });
+  });
+
+  app.get('/api/projects/:id', (req, res) => {
+    const project = getProjectById(req.params.id);
+    if (!project) {
+      res.status(404).json({ error: 'Project not found.' });
+      return;
+    }
+    res.json({ project });
+  });
+
+  app.delete('/api/projects/:id', (req, res) => {
+    deleteProject(req.params.id);
     res.json({ ok: true });
   });
 
