@@ -577,11 +577,25 @@ export function CanvasWorkspace() {
                         WebkitTextStroke: '1px #111318',
                         paintOrder: 'stroke',
                       }}
-                      >
-                       A
-                     </button>
+                     >
+                      A
+                    </button>
                   </div>
                 </div>
+
+                <label className="flex items-center gap-2 text-xs text-[#949BA8]">
+                  <input
+                    type="checkbox"
+                    checked={selectedText.textShadow ?? false}
+                    onChange={(e) =>
+                      updateTextElement(activePage.id, selectedText.id, {
+                        textShadow: e.target.checked,
+                      })
+                    }
+                    className="accent-[#E5A93B]"
+                  />
+                  Drop Shadow
+                </label>
 
                 {selectedText.kind === 'prose' && (
                   <div className="space-y-2 pt-2 border-t border-[#262A33]">

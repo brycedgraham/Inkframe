@@ -290,6 +290,10 @@ export const MCP_TOOLS: McpToolDefinition[] = [
           description:
             'Lettering color. "outline" renders white text with a black outline, readable on any background. Defaults to black.',
         },
+        text_shadow: {
+          type: 'boolean',
+          description: 'Soft drop shadow behind the lettering so it pops over busy artwork.',
+        },
         prose_backdrop: {
           type: 'boolean',
           description: 'Storybook prose only: draw a white rectangle behind the text block.',
@@ -781,6 +785,7 @@ export async function executeMcpTool(
         const textColor = allowedColors.includes(args.text_color as TextColor)
           ? (args.text_color as TextColor)
           : undefined;
+        const textShadow = args.text_shadow === true || undefined;
         const proseBackdrop = kind === 'prose' && args.prose_backdrop === true;
         const proseBackdropOpacity = proseBackdrop
           ? Math.max(0, Math.min(1, Number(args.prose_backdrop_opacity) || 0.85))
@@ -792,6 +797,7 @@ export async function executeMcpTool(
           text,
           speaker: typeof args.speaker === 'string' ? args.speaker : undefined,
           textColor,
+          textShadow,
           proseBackdrop: proseBackdrop || undefined,
           proseBackdropOpacity,
           x: Math.max(2, Math.min(82, Number(args.x) || 8)),

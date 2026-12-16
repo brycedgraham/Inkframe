@@ -272,6 +272,9 @@ export function PageArtboard({
           letterStyle.WebkitTextStroke = `${Math.max(1, el.fontSize * 0.1)}px #111318`;
           letterStyle.paintOrder = 'stroke';
         }
+        if (el.textShadow) {
+          letterStyle.textShadow = '1px 1.5px 3px rgba(0,0,0,0.7)';
+        }
 
         let boxClasses =
           'w-full h-full flex items-center justify-center p-2.5 leading-snug overflow-hidden ';

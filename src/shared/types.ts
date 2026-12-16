@@ -109,6 +109,8 @@ export interface TextElement {
   align: 'left' | 'center' | 'right';
   /** Lettering color; defaults to black when unset. */
   textColor?: TextColor;
+  /** Soft drop shadow so lettering pops over busy artwork. */
+  textShadow?: boolean;
   /** Storybook prose only: draw a white rectangle behind the text. */
   proseBackdrop?: boolean;
   /** Backdrop opacity 0..1; defaults to 0.85 when a backdrop is enabled. */

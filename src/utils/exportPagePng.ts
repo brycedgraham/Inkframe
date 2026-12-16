@@ -71,6 +71,13 @@ function strokeLetteringOutline(ctx: CanvasRenderingContext2D, fontSize: number)
   ctx.lineJoin = 'round';
 }
 
+function applyLetteringShadow(ctx: CanvasRenderingContext2D, fontSize: number) {
+  ctx.shadowColor = 'rgba(0,0,0,0.7)';
+  ctx.shadowBlur = Math.max(2, fontSize * 0.22);
+  ctx.shadowOffsetX = Math.max(1, fontSize * 0.05);
+  ctx.shadowOffsetY = Math.max(1, fontSize * 0.07);
+}
+
 function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW: number, canvasH: number) {
   const x = (el.x / 100) * canvasW;
   const y = (el.y / 100) * canvasH;
@@ -89,6 +96,7 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
     ctx.fillStyle = letteringFill(el);
     ctx.font = `400 ${fontSize}px Georgia, serif`;
     ctx.textAlign = el.align;
+    if (el.textShadow) applyLetteringShadow(ctx, fontSize);
     const lines = wrapText(ctx, el.text, w - 16);
     const lineHeight = fontSize * 1.65;
     let cursorY = y + fontSize;
@@ -139,6 +147,7 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
   ctx.fillStyle = letteringFill(el);
   ctx.font = `${el.kind === 'shout' || el.kind === 'caption' ? '700' : '600'} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = el.align;
+  if (el.textShadow) applyLetteringShadow(ctx, fontSize);
   const padX = 16;
   const lines = wrapText(ctx, el.text, Math.max(40, w - padX * 2));
   const lineH = fontSize * 1.35;
