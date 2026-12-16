@@ -98,7 +98,7 @@ async function startServer() {
 
   app.post('/api/director/chat', async (req, res) => {
     const body = req.body as {
-      messages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      messages?: Array<{ role: 'user' | 'assistant'; content: string; attachmentAssetIds?: string[] }>;
       systemPrompt?: string;
       workspace?: unknown;
       preferredLlm?: LlmProviderId;
@@ -273,8 +273,12 @@ async function startServer() {
   });
 
   app.post('/api/assets', (req, res) => {
-    const body = req.body as { asset?: unknown };
+    const body = req.body as { asset?: { dataUrl?: unknown } };
     if (!body.asset) return void res.status(400).json({ error: 'asset required' });
+    if (typeof body.asset.dataUrl === 'string' && !/^data:image\//.test(body.asset.dataUrl)) {
+      res.status(400).json({ error: 'asset.dataUrl must be an image data URL' });
+      return;
+    }
     saveAssets([body.asset as Parameters<typeof saveAssets>[0][0]]);
     res.json({ ok: true });
   });

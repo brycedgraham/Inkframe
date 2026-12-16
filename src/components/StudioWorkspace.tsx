@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Cpu,
   GitBranch,
+  ImagePlus,
   Layers,
   Loader2,
   Plus,
@@ -15,9 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_SYSTEM_PROMPT_CLIENT } from '../data/starterProject.ts';
-import type { ImageProviderId, LlmProviderId } from '../shared/types.ts';
+import type { GeneratedAsset, ImageProviderId, LlmProviderId } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
-import { assetSrc } from '../store/studioApi.ts';
+import { assetSrc, assetThumbSrc } from '../store/studioApi.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import { PageArtboard } from './PageArtboard.tsx';
 import { StudioImage } from './StudioImage.tsx';
@@ -60,6 +61,7 @@ export function StudioWorkspace() {
     updateProjectMeta,
     setActiveTab,
     iteratePanelInDirector,
+    persistUploads,
     showToast,
   } = useStudio();
 
@@ -68,6 +70,8 @@ export function StudioWorkspace() {
   const [quickLoraName, setQuickLoraName] = useState('');
   const [quickLoraStrength, setQuickLoraStrength] = useState(0.75);
   const [expandedToolsMsgId, setExpandedToolsMsgId] = useState<string | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
+  const attachInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const liveFeedRef = useRef<HTMLDivElement | null>(null);
 
@@ -81,8 +85,20 @@ export function StudioWorkspace() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!directorDraftInput.trim() || isDirectorThinking) return;
-    void sendDirectorMessage(directorDraftInput);
+    if ((!directorDraftInput.trim() && !pendingAttachments.length) || isDirectorThinking) return;
+    void sendDirectorMessage(directorDraftInput, pendingAttachments);
+    setPendingAttachments([]);
+  };
+
+  const handleAttachFiles = (files: File[]) => {
+    const cap = 4 - pendingAttachments.length;
+    if (cap <= 0) {
+      showToast('Up to 4 images per message.');
+      return;
+    }
+    const picked = files.slice(0, cap);
+    if (picked.length < files.length) showToast('Up to 4 images per message.');
+    void persistUploads(picked).then((made) => setPendingAttachments((prev) => [...prev, ...made]));
   };
 
   const handleResetPrompt = () => {
@@ -391,6 +407,28 @@ export function StudioWorkspace() {
                   {msg.content}
                 </div>
 
+                {/* Thumbnails of images the creator attached to this message */}
+                {msg.attachmentAssetIds && msg.attachmentAssetIds.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {msg.attachmentAssetIds.map((aid) => {
+                      const asset = assetsById.get(aid);
+                      if (!asset) return null;
+                      return (
+                        <div
+                          key={aid}
+                          className="w-24 h-24 border border-[#262A33] rounded-md overflow-hidden bg-[#0E0F12]"
+                        >
+                          <StudioImage
+                            src={assetSrc(asset)}
+                            alt={asset.title}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Inline MCP Tool Execution Trace */}
                 {toolCount > 0 && (
                   <div className="mt-2.5 border border-[#262A33] rounded-md bg-[#121419] overflow-hidden">
@@ -564,6 +602,26 @@ export function StudioWorkspace() {
           onSubmit={handleSubmit}
           className="shrink-0 p-4 border-t border-[#262A33] bg-[#16181D]"
         >
+          {pendingAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {pendingAttachments.map((a) => (
+                <div
+                  key={a.id}
+                  className="relative w-16 h-16 rounded-md overflow-hidden border border-[#262A33] bg-[#0E0F12]"
+                >
+                  <StudioImage src={assetThumbSrc(a)} alt={a.title} className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setPendingAttachments((prev) => prev.filter((p) => p.id !== a.id))}
+                    className="absolute top-0.5 right-0.5 rounded bg-[#0E0F12]/80 p-0.5 text-[#949BA8] hover:text-[#F3F4F6]"
+                    aria-label={`Remove ${a.title}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex items-end gap-3 bg-[#0E0F12] border border-[#262A33] focus-within:border-[#E5A93B] rounded-lg p-2.5 transition-colors">
             <textarea
               rows={2}
@@ -572,15 +630,37 @@ export function StudioWorkspace() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  void sendDirectorMessage(directorDraftInput);
+                  handleSubmit(e);
                 }
               }}
               placeholder="Direct a scene, ask to search SwarmUI LoRAs, tune CFG/steps, or lay out a new comic page…"
               className="flex-1 bg-transparent text-sm text-[#F3F4F6] placeholder-[#6B7280] outline-none resize-none leading-relaxed"
             />
             <button
+              type="button"
+              onClick={() => attachInputRef.current?.click()}
+              disabled={isDirectorThinking || pendingAttachments.length >= 4}
+              className="p-2 rounded-md text-[#949BA8] hover:text-[#F3F4F6] hover:bg-[#1D2028] disabled:opacity-40 transition-colors shrink-0"
+              aria-label="Attach images to this message"
+              title="Attach images (PNG/JPEG/WebP, max 4 per message)"
+            >
+              <ImagePlus className="w-4 h-4" />
+            </button>
+            <input
+              ref={attachInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (files.length) handleAttachFiles(files);
+              }}
+            />
+            <button
               type="submit"
-              disabled={isDirectorThinking || !directorDraftInput.trim()}
+              disabled={isDirectorThinking || (!directorDraftInput.trim() && !pendingAttachments.length)}
               className="px-4 py-2 text-xs font-semibold bg-[#E5A93B] hover:bg-[#F0B84E] disabled:opacity-40 text-[#0E0F12] rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <Send className="w-3.5 h-3.5" />

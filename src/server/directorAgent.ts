@@ -90,6 +90,7 @@ After every swarm_generate_image, swarm_edit_image, or studio_inspect_asset call
   - Wrong composition or unlucky seed: re-roll with a new seed, same prompt.
   - Missing or extra elements: patch the prompt (add tags, or add negative_prompt entries).
 - Budget: at most 2 refinement attempts per asset. After that, report what remains wrong and stop refining it.
+- Creator uploads: user messages may attach creator-uploaded images; their asset IDs are listed inline in "[Creator-uploaded image(s) attached: …]". Uploaded images are ordinary studio assets — swarm_edit_image (reference_asset_ids) and swarm_generate_image (init_asset_id) accept them. When asked to edit, remix, or restyle an attached image, call the edit tool on that asset ID; never claim you edited it without a successful tool call.
 - Older attached images are evicted automatically (rolling window of 6); call studio_inspect_asset to look at an evicted or earlier asset again.`;
 
 const MAX_STEPS = 16;
@@ -134,6 +135,10 @@ async function loadAssetVisionImage(
     // vision is best-effort; a missing image must never fail the turn
   }
   return null;
+}
+
+function attachmentMarker(ids: string[]): string {
+  return `\n\n[Creator-uploaded image(s) attached: ${ids.join(', ')}. Edit them with swarm_edit_image (reference_asset_ids) or swarm_generate_image (init_asset_id).]`;
 }
 
 /** Tool results are unknown-shaped; narrow assetId instead of inline-casting. */
@@ -239,7 +244,7 @@ function getOpenAiBaseUrl(): string {
 }
 
 export interface DirectorTurnRequest {
-  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  messages: Array<{ role: 'user' | 'assistant'; content: string; attachmentAssetIds?: string[] }>;
   systemPrompt?: string;
   workspace?: WorkspaceSnapshot;
   preferredLlm?: LlmProviderId;
@@ -263,13 +268,42 @@ async function runOpenAiLoop(
 
   const chatMessages: Array<Record<string, unknown>> = [
     { role: 'system', content: buildSystemInstruction(req.systemPrompt, req.workspace) },
-    ...req.messages.slice(-14).map((m) => ({ role: m.role, content: m.content })),
   ];
+
+  // Rolling window of attached vision images; oldest gets replaced by its evictTo message.
+  const visionTracked: Array<{ idx: number; evictTo: Record<string, unknown> }> = [];
+  const trackVision = (evictTo: Record<string, unknown>) => {
+    visionTracked.push({ idx: chatMessages.length - 1, evictTo });
+    while (visionTracked.length > VISION_WINDOW) {
+      const old = visionTracked.shift()!;
+      chatMessages[old.idx] = old.evictTo;
+    }
+  };
+
+  for (const m of req.messages.slice(-14)) {
+    const ids = m.role === 'user' ? (m.attachmentAssetIds ?? []) : [];
+    const marker = ids.length ? attachmentMarker(ids) : '';
+    const imgs = visionEnabled()
+      ? (await Promise.all(ids.map((id) => loadAssetVisionImage(id, ctx.createdAssets)))).filter(
+          (i): i is { mime: string; base64: string } => i !== null,
+        )
+      : [];
+    if (!imgs.length) {
+      chatMessages.push({ role: m.role, content: m.content + marker });
+      continue;
+    }
+    chatMessages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: m.content ? m.content + marker : attachmentMarker(ids).trim() },
+        ...imgs.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } })),
+      ],
+    });
+    trackVision({ role: 'user', content: m.content });
+  }
 
   const tools = getOpenAiTools();
 
-  // Rolling window of attached vision images; oldest gets stubbed out.
-  const visionIdx: number[] = [];
   const pushVision = (text: string, img: { mime: string; base64: string }) => {
     chatMessages.push({
       role: 'user',
@@ -278,14 +312,10 @@ async function runOpenAiLoop(
         { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } },
       ],
     });
-    visionIdx.push(chatMessages.length - 1);
-    while (visionIdx.length > VISION_WINDOW) {
-      const oldIdx = visionIdx.shift()!;
-      chatMessages[oldIdx] = {
-        role: 'user',
-        content: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]',
-      };
-    }
+    trackVision({
+      role: 'user',
+      content: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]',
+    });
   };
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -428,11 +458,37 @@ async function runGeminiLoop(
   const systemInstruction = buildSystemInstruction(req.systemPrompt, req.workspace);
   const declarations = getGeminiFunctionDeclarations();
 
-  const contents: Content[] = req.messages.slice(-14).map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
-  const visionIdx: number[] = [];
+  const contents: Content[] = [];
+  const visionTracked: Array<{ idx: number; evictTo: Content }> = [];
+  const trackVision = (evictTo: Content) => {
+    visionTracked.push({ idx: contents.length - 1, evictTo });
+    while (visionTracked.length > VISION_WINDOW) {
+      const old = visionTracked.shift()!;
+      contents[old.idx] = old.evictTo;
+    }
+  };
+
+  for (const m of req.messages.slice(-14)) {
+    const ids = m.role === 'user' ? (m.attachmentAssetIds ?? []) : [];
+    const marker = ids.length ? attachmentMarker(ids) : '';
+    const imgs = visionEnabled()
+      ? (await Promise.all(ids.map((id) => loadAssetVisionImage(id, ctx.createdAssets)))).filter(
+          (i): i is { mime: string; base64: string } => i !== null,
+        )
+      : [];
+    if (!imgs.length) {
+      contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content + marker }] });
+      continue;
+    }
+    contents.push({
+      role: 'user',
+      parts: [
+        { text: m.content ? m.content + marker : attachmentMarker(ids).trim() },
+        ...imgs.map((img) => ({ inlineData: { mimeType: img.mime, data: img.base64 } })),
+      ],
+    });
+    trackVision({ role: 'user', parts: [{ text: m.content }] });
+  }
 
   for (let step = 0; step < MAX_STEPS; step++) {
     const response = await ai.models.generateContent({
@@ -527,14 +583,10 @@ async function runGeminiLoop(
           { inlineData: { mimeType: img.mime, data: img.base64 } },
         ],
       });
-      visionIdx.push(contents.length - 1);
-      while (visionIdx.length > VISION_WINDOW) {
-        const oldIdx = visionIdx.shift()!;
-        contents[oldIdx] = {
-          role: 'user',
-          parts: [{ text: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]' }],
-        };
-      }
+      trackVision({
+        role: 'user',
+        parts: [{ text: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]' }],
+      });
     }
   }
 

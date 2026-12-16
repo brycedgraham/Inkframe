@@ -110,7 +110,7 @@ interface StudioContextValue {
   resetDefaultWorkflows: () => void;
 
   // Actions
-  sendDirectorMessage: (text: string) => Promise<void>;
+  sendDirectorMessage: (text: string, attachments?: GeneratedAsset[]) => Promise<void>;
   iteratePanelInDirector: (pageId: string, panel: PanelData) => void;
   iterateAssetInDirector: (asset: GeneratedAsset) => void;
   updateProjectMeta: (patch: Partial<Pick<StudioProject, 'title' | 'subtitle' | 'systemPrompt' | 'defaultStylePrompt'>>) => void;
@@ -132,6 +132,7 @@ interface StudioContextValue {
   toggleFavoriteAsset: (assetId: string) => void;
   deleteAsset: (assetId: string) => void;
   uploadLocalAsset: (file: File) => Promise<void>;
+  persistUploads: (files: File[]) => Promise<GeneratedAsset[]>;
   applyExternalMutations: (
     mutations: WorkspaceMutation[],
     newJobs?: GenerationJob[],
@@ -705,14 +706,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [project, activePage?.id, activeWorkflow.id, activeSubflow?.id, workflows, assets]);
 
   const sendDirectorMessage = useCallback(
-    async (text: string) => {
+    async (text: string, attachments?: GeneratedAsset[]) => {
       const trimmed = text.trim();
-      if (!trimmed || isDirectorThinking) return;
+      if ((!trimmed && !attachments?.length) || isDirectorThinking) return;
 
       const userMsg: DirectorMessage = {
         id: `msg-${Date.now()}`,
         role: 'user',
         content: trimmed,
+        attachmentAssetIds: attachments?.length ? attachments.map((a) => a.id) : undefined,
         timestamp: new Date().toISOString(),
       };
 
@@ -728,7 +730,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
           body: JSON.stringify({
-            messages: nextMessages.map((m) => ({ role: m.role, content: m.content })),
+            messages: nextMessages.map((m) => ({
+              role: m.role,
+              content: m.content,
+              ...(m.attachmentAssetIds?.length ? { attachmentAssetIds: m.attachmentAssetIds } : {}),
+            })),
             systemPrompt: project.systemPrompt,
             workspace: buildWorkspaceSnapshot(),
             preferredLlm,
@@ -1051,45 +1057,77 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [showToast],
   );
 
-  const uploadLocalAsset = useCallback(
-    async (file: File) => {
-      if (!file.type.startsWith('image/')) {
-        showToast('Please select an image file (PNG, JPEG, WebP).');
-        return;
-      }
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      const asset: GeneratedAsset = {
-        id: `asset-upload-${Date.now().toString(36)}`,
-        title: file.name.replace(/\.[^.]+$/, ''),
-        dataUrl,
-        prompt: `Imported artwork (${file.name})`,
-        params: {
+  const persistUploads = useCallback(
+    async (files: File[]): Promise<GeneratedAsset[]> => {
+      const made: GeneratedAsset[] = [];
+      for (const file of files) {
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+          showToast('Please select an image file (PNG, JPEG, WebP).');
+          continue;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          showToast('Image too large (max 8 MB).');
+          continue;
+        }
+        const title = file.name.replace(/\.[^.]+$/, '');
+        let dataUrl: string;
+        try {
+          const { promise, resolve, reject } = Promise.withResolvers<string>();
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+          dataUrl = await promise;
+        } catch {
+          showToast(`Upload failed for "${file.name}".`);
+          continue;
+        }
+        const asset: GeneratedAsset = {
+          // Date.now() alone collides when several files are picked at once.
+          id: `asset-upload-${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`,
+          title,
+          dataUrl,
           prompt: `Imported artwork (${file.name})`,
-          negativePrompt: '',
-          model: 'Local Import',
-          loras: [],
-          cfgScale: 6.5,
-          steps: 24,
-          sampler: 'euler',
-          scheduler: 'normal',
-          width: 1024,
-          height: 1024,
-          seed: 0,
-        },
-        provider: 'starter',
-        favorite: false,
-        tags: ['imported'],
-        createdAt: new Date().toISOString(),
-      };
-      setAssets((prev) => [asset, ...prev]);
-      showToast(`Imported "${asset.title}".`);
+          params: {
+            prompt: `Imported artwork (${file.name})`,
+            negativePrompt: '',
+            model: 'Local Import',
+            loras: [],
+            cfgScale: 6.5,
+            steps: 24,
+            sampler: 'euler',
+            scheduler: 'normal',
+            width: 1024,
+            height: 1024,
+            seed: 0,
+          },
+          provider: 'starter',
+          favorite: false,
+          tags: ['imported'],
+          createdAt: new Date().toISOString(),
+        };
+        try {
+          await postAsset(asset);
+        } catch {
+          showToast(`Upload failed for "${file.name}".`);
+          continue;
+        }
+        // Register in syncedAssetsRef so the row-by-row asset effect does not re-POST.
+        setAssets((prev) => [asset, ...prev]);
+        syncedAssetsRef.current.set(asset.id, asset);
+        showToast(`Imported "${title}".`);
+        made.push(asset);
+      }
+      return made;
     },
     [showToast],
+  );
+
+  const uploadLocalAsset = useCallback(
+    async (file: File) => {
+      await persistUploads([file]);
+    },
+    [persistUploads],
   );
 
   const exportProjectJson = useCallback(() => {
@@ -1206,6 +1244,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     toggleFavoriteAsset,
     deleteAsset,
     uploadLocalAsset,
+    persistUploads,
     applyExternalMutations,
     exportProjectJson,
     importProjectJson,

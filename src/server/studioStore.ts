@@ -69,6 +69,11 @@ if (!workflowColumns.some((c) => c.name === 'mode')) {
   db.exec('ALTER TABLE workflows ADD COLUMN mode TEXT');
 }
 
+const messageColumns = db.prepare('PRAGMA table_info(messages)').all() as { name: string }[];
+if (!messageColumns.some((c) => c.name === 'attachment_asset_ids')) {
+  db.exec('ALTER TABLE messages ADD COLUMN attachment_asset_ids TEXT');
+}
+
 function tx(fn: () => void): void {
   db.exec('BEGIN');
   try {
@@ -108,10 +113,11 @@ const upAsset = db.prepare(
 const delAsset = db.prepare('DELETE FROM assets WHERE id = ?');
 const delMessages = db.prepare('DELETE FROM messages');
 const upMessage = db.prepare(
-  'INSERT INTO messages (id, role, content, tool_calls, created_asset_ids, provider_used, timestamp) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?) ' +
+  'INSERT INTO messages (id, role, content, tool_calls, created_asset_ids, attachment_asset_ids, provider_used, timestamp) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
     'ON CONFLICT(id) DO UPDATE SET role = excluded.role, content = excluded.content, tool_calls = excluded.tool_calls, ' +
-    'created_asset_ids = excluded.created_asset_ids, provider_used = excluded.provider_used, timestamp = excluded.timestamp',
+    'created_asset_ids = excluded.created_asset_ids, attachment_asset_ids = excluded.attachment_asset_ids, ' +
+    'provider_used = excluded.provider_used, timestamp = excluded.timestamp',
 );
 const upSetting = db.prepare(
   'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -120,7 +126,11 @@ const upSetting = db.prepare(
 function decodeDataUrl(dataUrl: string): { mime: string; buf: Buffer } {
   const m = /^data:([^;]+);base64,(.*)$/.exec(dataUrl);
   if (!m) throw new Error('Invalid data URL');
-  return { mime: m[1], buf: Buffer.from(m[2], 'base64') };
+  const mime = m[1];
+  if (!mime.startsWith('image/')) {
+    throw new Error(`Asset data URL must be an image (got "${mime}")`);
+  }
+  return { mime, buf: Buffer.from(m[2], 'base64') };
 }
 
 function writeAssetFile(id: string, dataUrl: string): { relPath: string; mime: string } {
@@ -187,6 +197,7 @@ export function getState(): ServerState {
     content: r.content as string,
     toolCalls: r.tool_calls ? (JSON.parse(r.tool_calls as string)) : undefined,
     createdAssetIds: r.created_asset_ids ? (JSON.parse(r.created_asset_ids as string)) : undefined,
+    attachmentAssetIds: r.attachment_asset_ids ? (JSON.parse(r.attachment_asset_ids as string)) : undefined,
     providerUsed: (r.provider_used as string) ?? undefined,
     timestamp: r.timestamp as string,
   })) as DirectorMessage[];
@@ -288,6 +299,7 @@ function writeMessages(messages: DirectorMessage[]): void {
       m.content,
       m.toolCalls ? JSON.stringify(m.toolCalls) : null,
       m.createdAssetIds ? JSON.stringify(m.createdAssetIds) : null,
+      m.attachmentAssetIds ? JSON.stringify(m.attachmentAssetIds) : null,
       m.providerUsed ?? null,
       m.timestamp,
     );

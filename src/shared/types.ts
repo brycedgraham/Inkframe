@@ -145,6 +145,7 @@ export interface DirectorMessage {
   content: string;
   toolCalls?: ToolCallTrace[];
   createdAssetIds?: string[];
+  attachmentAssetIds?: string[];
   providerUsed?: string;
   timestamp: string;
 }
