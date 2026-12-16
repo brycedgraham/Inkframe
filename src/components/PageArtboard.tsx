@@ -330,6 +330,9 @@ export function PageArtboard({
                 fontSize: `${Math.max(10, el.fontSize * (interactive ? 0.92 : 0.72))}px`,
                 textAlign: el.align,
                 ...letterStyle,
+                ...(el.kind === 'prose' && el.proseBackdrop
+                  ? { backgroundColor: `rgba(255,255,255,${el.proseBackdropOpacity ?? 0.85})` }
+                  : {}),
               }}
             >
               {isEditing ? (

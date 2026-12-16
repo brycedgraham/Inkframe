@@ -80,6 +80,12 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
 
   ctx.save();
   if (el.kind === 'prose') {
+    if (el.proseBackdrop) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.globalAlpha = el.proseBackdropOpacity ?? 0.85;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+    }
     ctx.fillStyle = letteringFill(el);
     ctx.font = `400 ${fontSize}px Georgia, serif`;
     ctx.textAlign = el.align;

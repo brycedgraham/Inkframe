@@ -577,11 +577,52 @@ export function CanvasWorkspace() {
                         WebkitTextStroke: '1px #111318',
                         paintOrder: 'stroke',
                       }}
-                    >
-                      A
-                    </button>
+                      >
+                       A
+                     </button>
                   </div>
                 </div>
+
+                {selectedText.kind === 'prose' && (
+                  <div className="space-y-2 pt-2 border-t border-[#262A33]">
+                    <label className="flex items-center gap-2 text-xs text-[#949BA8]">
+                      <input
+                        type="checkbox"
+                        checked={selectedText.proseBackdrop ?? false}
+                        onChange={(e) =>
+                          updateTextElement(activePage.id, selectedText.id, {
+                            proseBackdrop: e.target.checked,
+                          })
+                        }
+                        className="accent-[#E5A93B]"
+                      />
+                      White Backdrop
+                    </label>
+                    {(selectedText.proseBackdrop ?? false) && (
+                      <label className="block space-y-1">
+                        <div className="flex justify-between text-xs text-[#949BA8]">
+                          <span>Backdrop Opacity</span>
+                          <span className="font-mono tabular-nums text-[#F3F4F6]">
+                            {Math.round((selectedText.proseBackdropOpacity ?? 0.85) * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={selectedText.proseBackdropOpacity ?? 0.85}
+                          onChange={(e) =>
+                            updateTextElement(activePage.id, selectedText.id, {
+                              proseBackdropOpacity: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#E5A93B]"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
               </div>
             </>
           ) : (
