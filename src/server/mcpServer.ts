@@ -18,6 +18,24 @@ import { queueManager } from './queueManager.ts';
 import { getAssetFile } from './studioStore.ts';
 import { scaleToMegapixels, swarmuiClient } from './swarmuiClient.ts';
 
+export const MCP_INSTRUCTIONS = `Inkframe is a SwarmUI-backed comic/storybook studio exposed over MCP.
+
+Workflow & model policy:
+- The active workflow preset supplies defaults for model, LoRAs, CFG, steps, sampler and scheduler; omit those params to inherit it. Krea2 is the default (CFG 1.0, turbo steps ~8); Anima uses CFG ~4.0; editing presets (Qwen-Image Edit, MiniMax H3) run CFG 1.0.
+- Discover before generating: swarm_list_models, swarm_list_loras (trigger words, recommended weights), swarm_get_t2i_params (samplers/schedulers/CFG bounds), studio_list_workflows (resolved per-workflow defaults and LoRA subflows).
+- Style LoRAs work well at weights 0.65–0.85; pass per-LoRA strength in the loras array.
+- Change the active stack with studio_select_workflow and studio_add_lora_to_subflow.
+
+Prompt tags (placed inside the prompt string; text after a tag applies to that tag's scope until the next tag or end of prompt; coordinates x,y,w,h are normalized 0.0–1.0 from the top-left):
+- <segment:target,creativity,threshold> prompt — auto-mask + inpaint pass; best for fixing faces/hands. target is natural language ("face", "hands"; prefer broader targets); creativity defaults 0.6 (0.2–0.4 subtle, 0.8–1.0 full replacement); threshold defaults 0.5, negative inverts the mask. YOLO form <segment:yolo-model.pt,creativity,threshold> with -1/-2 instance suffixes and ::class1,class2 filters. Embed <lora:name:weight> inside for a per-pass LoRA. A blank segment prompt reuses the global prompt.
+- <region:x,y,w,h,strength> prompt — alternate prompt for a rectangle during base generation; <region:background> targets uncovered areas; supports scoped <lora:name:weight>; avoid very small regions; strong on SDXL/Pony/Illustrious, often ignored by Flux/SD3 in later steps.
+- <object:x,y,w,h,strength,strength2> prompt — <region> plus an automatic inpaint pass on that box; strength2 is the inpaint denoise (keep 0.4–0.6 for seam blending).
+
+Editing & fixes:
+- Editing checkpoints follow plain-language instructions, not tags: state what to change AND what to keep; order reference_asset_ids deliberately (index 0 is primary, max 4); omit width/height to follow the primary reference's aspect ratio at the preset's megapixel budget.
+- Local fix on an existing asset with a non-editing model: swarm_generate_image with init_asset_id, init_image_creativity 0 and a <segment:...> prompt; omit width/height. Do not use region/object/segment tags on editing models.
+- Review each generated image against the prompt; apply at most 2 refinement attempts per asset, then report what remains.`;
+
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: 'swarm_list_models',
@@ -902,6 +920,7 @@ export async function handleMcpJsonRpc(
           name: 'inkframe-swarmui-mcp',
           version: '1.0.0',
         },
+        instructions: MCP_INSTRUCTIONS,
         capabilities: {
           tools: { listChanged: false },
         },
