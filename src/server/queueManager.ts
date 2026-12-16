@@ -6,7 +6,7 @@ import type {
   ImageProviderId,
 } from '../shared/types.ts';
 import { resolveImageProvider, runImageGeneration } from './imageProviders.ts';
-import { getAssetFile } from './studioStore.ts';
+import { getAssetFile, saveAssets } from './studioStore.ts';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -240,6 +240,13 @@ export class QueueManager {
           createdAt: new Date().toISOString(),
         };
         this.assets.set(assetId, createdAsset);
+        // Persist at completion so raw MCP clients (which never POST back to
+        // /api/assets) can fetch the file later and it survives restarts.
+        try {
+          saveAssets([createdAsset]);
+        } catch (err) {
+          console.error(`[queue] failed to persist ${assetId}:`, err);
+        }
         next.assetId = assetId;
         next.status = 'completed';
         next.completedAt = new Date().toISOString();
