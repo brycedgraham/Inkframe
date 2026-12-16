@@ -533,6 +533,55 @@ export function CanvasWorkspace() {
                     className="w-full accent-[#E5A93B]"
                   />
                 </label>
+
+                <div className="block space-y-1.5">
+                  <span className="text-xs text-[#949BA8]">Text Color</span>
+                  <div className="flex items-center gap-2">
+                    {(
+                      [
+                        ['black', '#111318'],
+                        ['white', '#FFFFFF'],
+                        ['gray', '#6B7280'],
+                      ] as const
+                    ).map(([value, hex]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() =>
+                          updateTextElement(activePage.id, selectedText.id, { textColor: value })
+                        }
+                        aria-label={`Set text color ${value}`}
+                        className={`w-7 h-7 rounded border ${
+                          (selectedText.textColor ?? 'black') === value
+                            ? 'border-[#E5A93B] ring-1 ring-[#E5A93B]'
+                            : 'border-[#363C49]'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTextElement(activePage.id, selectedText.id, { textColor: 'outline' })
+                      }
+                      aria-label="Set text color outline (white with black outline)"
+                      title="White with black outline — readable on any background"
+                      className={`w-7 h-7 rounded border flex items-center justify-center text-xs font-bold ${
+                        selectedText.textColor === 'outline'
+                          ? 'border-[#E5A93B] ring-1 ring-[#E5A93B]'
+                          : 'border-[#363C49]'
+                      }`}
+                      style={{
+                        backgroundColor: '#FFFFFF',
+                        color: '#FFFFFF',
+                        WebkitTextStroke: '1px #111318',
+                        paintOrder: 'stroke',
+                      }}
+                    >
+                      A
+                    </button>
+                  </div>
+                </div>
               </div>
             </>
           ) : (

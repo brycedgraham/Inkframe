@@ -92,6 +92,8 @@ export interface PanelData {
 
 export type TextElementKind = 'speech' | 'thought' | 'shout' | 'caption' | 'prose';
 export type TailDirection = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'none';
+/** Lettering color. "outline" = white text with a black outline, readable on any background. */
+export type TextColor = 'black' | 'white' | 'gray' | 'outline';
 
 export interface TextElement {
   id: string;
@@ -105,6 +107,8 @@ export interface TextElement {
   tailDirection: TailDirection;
   fontSize: number;
   align: 'left' | 'center' | 'right';
+  /** Lettering color; defaults to black when unset. */
+  textColor?: TextColor;
 }
 
 export interface PageData {

@@ -259,11 +259,25 @@ export function PageArtboard({
           zIndex: 30,
         };
 
+        const textColor = el.textColor ?? 'black';
+        const letterStyle: React.CSSProperties = {
+          color:
+            textColor === 'white' || textColor === 'outline'
+              ? '#FFFFFF'
+              : textColor === 'gray'
+                ? '#6B7280'
+                : '#111318',
+        };
+        if (textColor === 'outline') {
+          letterStyle.WebkitTextStroke = `${Math.max(1, el.fontSize * 0.1)}px #111318`;
+          letterStyle.paintOrder = 'stroke';
+        }
+
         let boxClasses =
-          'w-full h-full flex items-center justify-center p-2.5 text-[#111318] leading-snug overflow-hidden ';
+          'w-full h-full flex items-center justify-center p-2.5 leading-snug overflow-hidden ';
         if (el.kind === 'prose') {
           boxClasses =
-            'w-full h-full p-2 text-[#1A1A1E] font-serif leading-relaxed overflow-auto whitespace-pre-wrap ';
+            'w-full h-full p-2 font-serif leading-relaxed overflow-auto whitespace-pre-wrap ';
         } else if (el.kind === 'caption') {
           boxClasses += 'bg-[#FBF5DC] border-2 border-[#111318] font-semibold tracking-wide ';
         } else if (el.kind === 'shout') {
@@ -315,6 +329,7 @@ export function PageArtboard({
               style={{
                 fontSize: `${Math.max(10, el.fontSize * (interactive ? 0.92 : 0.72))}px`,
                 textAlign: el.align,
+                ...letterStyle,
               }}
             >
               {isEditing ? (

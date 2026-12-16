@@ -10,6 +10,7 @@ import type {
   PageMode,
   SwarmModelItem,
   TailDirection,
+  TextColor,
   TextElementKind,
   WorkflowPreset,
   WorkspaceMutation,
@@ -283,6 +284,12 @@ export const MCP_TOOLS: McpToolDefinition[] = [
           enum: ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'none'],
         },
         font_size: { type: 'number', description: 'Font size in pixels (12 to 24).' },
+        text_color: {
+          type: 'string',
+          enum: ['black', 'white', 'gray', 'outline'],
+          description:
+            'Lettering color. "outline" renders white text with a black outline, readable on any background. Defaults to black.',
+        },
       },
       required: ['page_id', 'kind', 'text'],
     },
@@ -762,11 +769,17 @@ export async function executeMcpTool(
             ? 'none'
             : 'bottom-left';
 
+        const allowedColors: TextColor[] = ['black', 'white', 'gray', 'outline'];
+        const textColor = allowedColors.includes(args.text_color as TextColor)
+          ? (args.text_color as TextColor)
+          : undefined;
+
         const element = {
           id: `txt-${crypto.randomUUID().slice(0, 6)}`,
           kind,
           text,
           speaker: typeof args.speaker === 'string' ? args.speaker : undefined,
+          textColor,
           x: Math.max(2, Math.min(82, Number(args.x) || 8)),
           y: Math.max(2, Math.min(84, Number(args.y) || 8)),
           width: Math.max(14, Math.min(86, Number(args.width) || (kind === 'prose' ? 40 : 28))),

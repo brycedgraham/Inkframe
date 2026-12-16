@@ -53,6 +53,24 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   return lines;
 }
 
+function letteringFill(el: TextElement): string {
+  switch (el.textColor) {
+    case 'white':
+    case 'outline':
+      return '#FFFFFF';
+    case 'gray':
+      return '#6B7280';
+    default:
+      return el.kind === 'prose' ? '#18181B' : '#111318';
+  }
+}
+
+function strokeLetteringOutline(ctx: CanvasRenderingContext2D, fontSize: number) {
+  ctx.strokeStyle = '#111318';
+  ctx.lineWidth = Math.max(2, fontSize * 0.12);
+  ctx.lineJoin = 'round';
+}
+
 function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW: number, canvasH: number) {
   const x = (el.x / 100) * canvasW;
   const y = (el.y / 100) * canvasH;
@@ -62,7 +80,7 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
 
   ctx.save();
   if (el.kind === 'prose') {
-    ctx.fillStyle = '#18181B';
+    ctx.fillStyle = letteringFill(el);
     ctx.font = `400 ${fontSize}px Georgia, serif`;
     ctx.textAlign = el.align;
     const lines = wrapText(ctx, el.text, w - 16);
@@ -70,6 +88,10 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
     let cursorY = y + fontSize;
     for (const line of lines) {
       const tx = el.align === 'center' ? x + w / 2 : el.align === 'right' ? x + w - 8 : x + 8;
+      if (el.textColor === 'outline') {
+        strokeLetteringOutline(ctx, fontSize);
+        ctx.strokeText(line, tx, cursorY);
+      }
       ctx.fillText(line, tx, cursorY);
       cursorY += lineHeight;
     }
@@ -108,7 +130,7 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
     }
   }
 
-  ctx.fillStyle = '#111318';
+  ctx.fillStyle = letteringFill(el);
   ctx.font = `${el.kind === 'shout' || el.kind === 'caption' ? '700' : '600'} ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = el.align;
   const padX = 16;
@@ -118,6 +140,10 @@ function drawTextElement(ctx: CanvasRenderingContext2D, el: TextElement, canvasW
   let startY = y + Math.max(fontSize + 8, (h - totalH) / 2 + fontSize * 0.85);
   for (const line of lines) {
     const tx = el.align === 'center' ? x + w / 2 : el.align === 'right' ? x + w - padX : x + padX;
+    if (el.textColor === 'outline') {
+      strokeLetteringOutline(ctx, fontSize);
+      ctx.strokeText(line, tx, startY);
+    }
     ctx.fillText(line, tx, startY);
     startY += lineH;
   }
