@@ -33,10 +33,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
         description:
           'Matte opaque gouache texture and warm lantern highlights tuned for facing storybook spreads.',
         promptPrefix: 'editorial gouache storybook illustration, matte textured paper',
-        loras: [
-          { name: 'styles/gouache_storybook_v3', strength: 0.8 },
-          { name: 'lighting/golden_lantern_rim', strength: 0.55 },
-        ],
+        loras: [],
       },
       {
         id: 'sf-krea2-noir',
@@ -79,8 +76,7 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
       {
         id: 'sf-anima-courier',
         name: 'Clockwork Courier Noir',
-        description:
-          'Character-locked subflow combining the Courier character LoRA with warm twilight lantern rim lighting.',
+        description: 'Character-locked subflow for moody twilight alley scenes.',
         promptPrefix: 'clockwork courier, hooded wool cloak, moody twilight alley',
         loras: [],
       },
@@ -105,12 +101,12 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
     architecture: 'Qwen-Image Edit',
     mode: 'edit',
     description:
-      'Instruction-based editing on the Qwen-Image 2.1 base checkpoint: describe what to change and what to keep in plain language (CFG 1.0, 20 steps, Euler/Simple). Reference images come from promptimages, not tags.',
+      'Instruction-based editing on the Qwen-Image 2.1 base checkpoint: describe what to change and what to keep in plain language (CFG 1.0, 8 steps, Euler/Simple) with the turbo8 Qwen2.1 distillation LoRA attached by default. Reference images come from promptimages, not tags.',
     baseConfig: {
       model: 'Qwen/Qwen-Image-Edit-2511.safetensors',
       negativePrompt: '',
       cfgScale: 1.0,
-      steps: 20,
+      steps: 8,
       sampler: 'euler',
       scheduler: 'simple',
       width: 1024,
@@ -124,8 +120,8 @@ export const DEFAULT_WORKFLOW_PRESETS: WorkflowPreset[] = [
         id: 'sf-edit-qwen-base',
         name: 'Instruction Edit Pass',
         description:
-          'Plain-language edit instructions with the primary reference at index 0; optional editor LoRAs attach here.',
-        loras: [],
+          'Plain-language edit instructions with the primary reference at index 0; turbo8 Qwen2.1 distillation LoRA attached by default.',
+        loras: [{ name: 'Qwen21/turbo8_lora_step2500.safetensors', strength: 1.0 }],
       },
     ],
   },

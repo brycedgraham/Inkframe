@@ -62,49 +62,6 @@ const REFERENCE_MODELS: SwarmModelItem[] = [
   },
 ];
 
-const REFERENCE_LORAS: SwarmModelItem[] = [
-  {
-    name: 'styles/gouache_storybook_v3',
-    title: 'Editorial Gouache Storybook',
-    subtype: 'LoRA',
-    architecture: 'SDXL / Flux',
-    description: 'Matte opaque gouache brushstrokes with warm paper grain for picture books.',
-    triggerWords: ['gouache storybook', 'matte paper texture'],
-    recommendedWeight: 0.8,
-    source: 'catalog_reference',
-  },
-  {
-    name: 'styles/noir_halftone_comic',
-    title: 'Noir Graphic Novel & Halftone',
-    subtype: 'LoRA',
-    architecture: 'SDXL',
-    description: 'High-contrast chiaroscuro ink blocking with subtle screen-tone textures.',
-    triggerWords: ['noir comic', 'deep ink shadow', 'halftone'],
-    recommendedWeight: 0.7,
-    source: 'catalog_reference',
-  },
-  {
-    name: 'lighting/golden_lantern_rim',
-    title: 'Warm Lantern Rim Lighting',
-    subtype: 'LoRA',
-    architecture: 'Flux / SDXL',
-    description: 'Enhances moody twilight contrast between cool slate shadows and amber light sources.',
-    triggerWords: ['amber lantern glow', 'warm rim lighting'],
-    recommendedWeight: 0.65,
-    source: 'catalog_reference',
-  },
-  {
-    name: 'characters/clockwork_courier_v1',
-    title: 'Clockwork Courier Character Sheet',
-    subtype: 'LoRA',
-    architecture: 'Flux',
-    description: 'Maintains consistent hooded coat, leather satchel, and brass lantern across panels.',
-    triggerWords: ['clockwork courier', 'hooded wool cloak', 'brass lantern'],
-    recommendedWeight: 0.85,
-    source: 'catalog_reference',
-  },
-];
-
 const REFERENCE_PARAMS: SwarmT2IParamsInfo = {
   source: 'catalog_reference',
   samplers: [
@@ -294,7 +251,7 @@ export class SwarmUIClient {
     const q = query.trim().toLowerCase();
 
     if (!this.isConfigured()) {
-      const fallback = subtype === 'LoRA' ? REFERENCE_LORAS : REFERENCE_MODELS;
+      const fallback = subtype === 'LoRA' ? [] : REFERENCE_MODELS;
       return fallback.filter(
         (m) =>
           !q ||
@@ -354,7 +311,7 @@ export class SwarmUIClient {
           (m.triggerWords ?? []).some((w) => w.toLowerCase().includes(q)),
       );
     } catch {
-      const fallback = subtype === 'LoRA' ? REFERENCE_LORAS : REFERENCE_MODELS;
+      const fallback = subtype === 'LoRA' ? [] : REFERENCE_MODELS;
       return fallback.filter(
         (m) =>
           !q ||

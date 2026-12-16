@@ -303,7 +303,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       properties: {
         workflow_id: { type: 'string', description: 'Parent base workflow ID (defaults to currently active workflow).' },
         subflow_id: { type: 'string', description: 'Target subflow ID (defaults to currently active subflow).' },
-        lora_name: { type: 'string', description: 'LoRA model path/name (e.g. lighting/golden_lantern_rim).' },
+        lora_name: { type: 'string', description: 'LoRA model path/name (e.g. Qwen21/turbo8_lora_step2500.safetensors).' },
         strength: { type: 'number', description: 'LoRA weight between -2.0 and 2.0 (default 0.75).' },
       },
       required: ['lora_name'],

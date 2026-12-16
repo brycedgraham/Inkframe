@@ -320,7 +320,7 @@ await test('swarm_edit_image: editing-preset defaults, live catalog model match,
   const body = lastGenCall().body;
   assert.equal(body.model, 'Qwen/Qwen-Image-Edit-2511.safetensors', 'preset model matched against live catalog');
   assert.deepEqual(body.promptimages, [uriA, uriB]);
-  assert.equal(body.steps, 20);
+  assert.equal(body.steps, 8);
   assert.equal(body.cfgscale, 1.0);
   assert.equal(body.sampler, 'euler');
   assert.equal(body.scheduler, 'simple');
@@ -407,8 +407,8 @@ await test('SWARMUI_EDIT_MODEL overrides catalog matching', async () => {
     const body = lastGenCall().body;
     assert.equal(body.model, 'Custom/MyEditCheckpoint.safetensors');
     assert.ok(
-      !calls.some((c) => c.route === 'ListModels'),
-      'explicit env model must skip catalog lookups',
+      !calls.some((c) => c.route === 'ListModels' && c.body.subtype !== 'LoRA'),
+      'explicit env model must skip checkpoint catalog lookups (LoRA lookup still runs for name filtering)',
     );
   } finally {
     delete process.env.SWARMUI_EDIT_MODEL;

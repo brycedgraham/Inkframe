@@ -28,7 +28,6 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
         'Dramatic bande dessinee graphic novel panel of lightning illuminating a brass clocktower spire, deep slate rainclouds, warm ochre clockface',
       negative_prompt: 'blurry, text, watermark',
       model: 'Flux/flux1-dev-fp8',
-      loras: [{ name: 'styles/bande_dessinee_ink_v2', strength: 0.78 }],
       cfg_scale: 3.5,
       steps: 24,
       sampler: 'euler',
@@ -85,7 +84,7 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
     {
       workflow_id: 'wf-anima',
       subflow_id: 'sf-anima-ink',
-      lora_name: 'lighting/golden_lantern_rim',
+      lora_name: 'Anima/Characters/Azula.safetensors',
       strength: 0.7,
     },
     null,
