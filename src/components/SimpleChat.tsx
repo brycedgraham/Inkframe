@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Loader2, Send, Trash2 } from 'lucide-react';
+import { ChevronDown, ImagePlus, Loader2, Send, Settings2, Trash2, X } from 'lucide-react';
 import { StudioImage } from './StudioImage.tsx';
 import { assetFileUrl, assetThumbUrl } from '../store/studioApi.ts';
 import { useStudio } from '../store/StudioContext.tsx';
@@ -9,6 +9,7 @@ import type {
   GeneratedAsset,
   GenerationJob,
   WorkspaceMutation,
+  WorkspaceSnapshot,
 } from '../shared/types.ts';
 
 const SIMPLE_SYSTEM_PROMPT = `You are the Image Generator inside Inkframe's Simple mode — a minimal, mobile-friendly chat for generating and iterating on single images. There is no comic page, panel grid, or layout here: never create or update pages, panels, or text elements, and never mention the canvas.
@@ -70,15 +71,34 @@ function loadMessages(): DirectorMessage[] {
 }
 
 export function SimpleChat() {
-  const { assetsById, preferredLlm, preferredImageProvider, applyExternalMutations } = useStudio();
+  const {
+    assetsById,
+    assets,
+    project,
+    workflows,
+    activeWorkflow,
+    activeSubflow,
+    resolvedWorkflow,
+    selectWorkflow,
+    verboseDirector,
+    setVerboseDirector,
+    preferredLlm,
+    preferredImageProvider,
+    persistUploads,
+    showToast,
+    applyExternalMutations,
+  } = useStudio();
   const [messages, setMessages] = useState<DirectorMessage[]>(loadMessages);
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
   const [activity, setActivity] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [liveEvents, setLiveEvents] = useState<DirectorTurnEvent[]>([]);
   const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const liveFeedRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_PERSISTED)));
@@ -87,6 +107,10 @@ export function SimpleChat() {
   useEffect(() => {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
   }, [messages.length, thinking, activity]);
+
+  useEffect(() => {
+    liveFeedRef.current?.scrollTo({ top: liveFeedRef.current.scrollHeight });
+  }, [liveEvents.length]);
 
   const send = async (text: string) => {
     const trimmed = text.trim();
@@ -105,7 +129,36 @@ export function SimpleChat() {
     setPendingAttachments([]);
     setError(null);
     setActivity(null);
+    setLiveEvents([]);
     setThinking(true);
+
+    // Minimal workspace snapshot so the director respects the workflow selected
+    // in the config panel (generation defaults come from activeWorkflow/subflow).
+    const workspace: WorkspaceSnapshot = {
+      projectTitle: project.title,
+      format: project.format,
+      activePageId: '',
+      activeWorkflowId: activeWorkflow.id,
+      activeSubflowId: activeSubflow?.id,
+      workflows,
+      pages: [],
+      assets: assets.slice(0, 20).map((a) => ({
+        id: a.id,
+        title: a.title,
+        prompt: a.prompt.slice(0, 160),
+        model: a.params.model,
+        seed: a.params.seed,
+        loras: a.params.loras,
+      })),
+    };
+    const systemPrompt = `${SIMPLE_SYSTEM_PROMPT}
+
+## Active Workflow
+"${activeWorkflow.name}"${
+      activeSubflow
+        ? ` with subflow "${activeSubflow.name}" (${activeSubflow.loras.length} LoRA${activeSubflow.loras.length === 1 ? '' : 's'})`
+        : ' (base model only, no LoRAs)'
+    } — selected by the user in the Simple settings panel. Respect its defaults unless asked to override.`;
 
     try {
       const res = await fetch('/api/director/chat', {
@@ -117,7 +170,8 @@ export function SimpleChat() {
             content: m.content,
             ...(m.attachmentAssetIds?.length ? { attachmentAssetIds: m.attachmentAssetIds } : {}),
           })),
-          systemPrompt: SIMPLE_SYSTEM_PROMPT,
+          systemPrompt,
+          workspace,
           preferredLlm,
           preferredImageProvider,
         }),
@@ -152,6 +206,7 @@ export function SimpleChat() {
             const ev = JSON.parse(line.slice(6)) as DirectorTurnEvent;
             if (ev.type === 'done') {
               doneReceived = true;
+              setLiveEvents([]);
               applyExternalMutations(
                 (ev.result.mutations ?? []) as WorkspaceMutation[],
                 (ev.result.createdJobs ?? []) as GenerationJob[],
@@ -173,8 +228,12 @@ export function SimpleChat() {
               setError(ev.message);
             } else if (ev.type === 'tool_start') {
               setActivity(`Running ${ev.name}…`);
+              setLiveEvents((prev) => [...prev, ev]);
             } else if (ev.type === 'tool_end') {
               setActivity(null);
+              setLiveEvents((prev) => [...prev, ev]);
+            } else {
+              setLiveEvents((prev) => [...prev, ev]);
             }
           }
         }
@@ -203,6 +262,115 @@ export function SimpleChat() {
 
   return (
     <section className="flex-1 min-h-0 flex flex-col bg-[#0E0F12]">
+      {/* Generation Config Panel: workflow selection + agent feed verbosity */}
+      <div className="shrink-0 border-b border-[#262A33] bg-[#121419] px-4 py-2.5">
+        <div className="max-w-2xl mx-auto">
+          <button
+            type="button"
+            onClick={() => setConfigOpen((v) => !v)}
+            aria-expanded={configOpen}
+            className="flex w-full items-center gap-2 text-left"
+          >
+            <Settings2 className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />
+            <span className="text-xs font-medium text-[#F3F4F6] whitespace-nowrap">
+              Generation settings
+            </span>
+            {!configOpen && (
+              <span className="ml-auto min-w-0 truncate text-right text-[11px] font-mono text-[#949BA8]">
+                {activeWorkflow.name}
+                {activeSubflow ? ` / ${activeSubflow.name}` : ' / base model only'}
+              </span>
+            )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[#949BA8] shrink-0 transition-transform ${
+                configOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {configOpen && (
+            <div className="mt-2.5 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Base diffusion workflow"
+                  value={activeWorkflow.id}
+                  onChange={(e) => selectWorkflow(e.target.value)}
+                  className="max-w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs font-medium text-[#F3F4F6] outline-none"
+                >
+                  {workflows.map((wf) => (
+                    <option key={wf.id} value={wf.id}>
+                      Base: {wf.name}
+                    </option>
+                  ))}
+                </select>
+
+                <span aria-hidden="true" className="text-xs text-[#646B78]">
+                  /
+                </span>
+
+                <select
+                  aria-label="LoRA subflow"
+                  value={activeSubflow?.id ?? '__base__'}
+                  onChange={(e) =>
+                    selectWorkflow(
+                      activeWorkflow.id,
+                      e.target.value === '__base__' ? null : e.target.value,
+                    )
+                  }
+                  className="max-w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
+                >
+                  <option value="__base__">Base Model Only (No LoRAs)</option>
+                  {activeWorkflow.subflows.map((sf) => (
+                    <option key={sf.id} value={sf.id}>
+                      Subflow: {sf.name} ({sf.loras.length} LoRA{sf.loras.length === 1 ? '' : 's'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Resolved workflow telemetry */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-[#949BA8]">
+                <span className="text-[#D1D5DB]">{resolvedWorkflow.model.split('/').pop()}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {resolvedWorkflow.sampler} / {resolvedWorkflow.scheduler}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>CFG {resolvedWorkflow.cfgScale}</span>
+                <span aria-hidden="true">·</span>
+                <span>{resolvedWorkflow.steps} steps</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {resolvedWorkflow.width}×{resolvedWorkflow.height}
+                </span>
+                {resolvedWorkflow.loras.length > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex flex-wrap items-center gap-2 text-[#E5A93B]">
+                      {resolvedWorkflow.loras.map((l) => (
+                        <span key={l.name}>
+                          {l.name.split('/').pop()}:{l.strength.toFixed(2)}
+                        </span>
+                      ))}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <label className="flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={verboseDirector}
+                  onChange={(e) => setVerboseDirector(e.target.checked)}
+                  className="accent-[#E5A93B]"
+                />
+                Verbose agent feed
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div ref={feedRef} className="flex-1 overflow-y-auto px-4 py-5">
         <div className="max-w-2xl mx-auto space-y-5">
           {messages.length === 0 && !thinking && (
@@ -305,6 +473,46 @@ export function SimpleChat() {
           )}
         </div>
       </div>
+
+      {/* Live Agent Activity Feed (Verbose) */}
+      {verboseDirector && liveEvents.length > 0 && (
+        <div
+          ref={liveFeedRef}
+          className="shrink-0 max-h-40 overflow-y-auto border-t border-[#262A33] bg-[#0E0F12] px-4 py-2 space-y-1 font-mono text-[11px] leading-relaxed"
+        >
+          <div className="text-[10px] uppercase tracking-wider text-[#646B78]">
+            Live agent activity
+          </div>
+          {liveEvents.map((ev, i) => {
+            if (ev.type === 'thought') {
+              return (
+                <div key={i} className="text-[#949BA8] italic break-words">
+                  ✳ {ev.text}
+                </div>
+              );
+            }
+            if (ev.type === 'tool_start') {
+              return (
+                <div key={i} className="text-[#E5A93B] break-words">
+                  ▸ {ev.name}{' '}
+                  <span className="text-[#6E7685]">{JSON.stringify(ev.args).slice(0, 120)}</span>
+                </div>
+              );
+            }
+            if (ev.type === 'tool_end') {
+              return (
+                <div
+                  key={i}
+                  className={`break-words ${ev.status === 'ok' ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}
+                >
+                  {ev.status === 'ok' ? '✓' : '✗'} {ev.name} · {ev.summary} · {ev.durationMs}ms
+                </div>
+              );
+            }
+            return null;
+          })}
+        </div>
+      )}
 
       <form
         onSubmit={(e) => {
