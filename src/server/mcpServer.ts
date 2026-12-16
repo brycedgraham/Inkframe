@@ -127,7 +127,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     name: 'swarm_edit_image',
     category: 'swarmui',
     description:
-      'Instruction-based image editing on editing checkpoints (Qwen-Image Edit, MiniMax H3): pass 1–4 existing studio assets as ordered references and describe in plain language what to change and what to keep. Index 0 is the primary image whose composition and aspect ratio the output follows. Defaults to an editing preset — not Anima.',
+      'Instruction-based image editing on editing checkpoints (Qwen-Image Edit, MiniMax H3): pass 1–4 existing studio assets as ordered references and describe in plain language what to change and what to keep. Index 0 is the primary image whose composition and aspect ratio the output follows. Defaults to an editing preset — never a generation workflow.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -423,20 +423,20 @@ export async function executeMcpTool(
             model:
               typeof args.model === 'string' && args.model.trim()
                 ? args.model
-                : (wfDefaults?.model ?? 'J/Anima/anima_baseV10.safetensors'),
+                : (wfDefaults?.model ?? 'krea2TurboOfficialComfy_krea2TurboFp8'),
             loras: validLoras,
             cfgScale:
               args.cfg_scale !== undefined
                 ? Number(args.cfg_scale)
-                : (wfDefaults?.cfgScale ?? 4.0),
+                : (wfDefaults?.cfgScale ?? 1.0),
             steps:
               args.steps !== undefined
                 ? Number(args.steps)
-                : (wfDefaults?.steps ?? 35),
+                : (wfDefaults?.steps ?? 8),
             sampler:
               typeof args.sampler === 'string' && args.sampler.trim()
                 ? args.sampler
-                : (wfDefaults?.sampler ?? 'er_sde'),
+                : (wfDefaults?.sampler ?? 'euler'),
             scheduler:
               typeof args.scheduler === 'string' && args.scheduler.trim()
                 ? args.scheduler
@@ -452,7 +452,7 @@ export async function executeMcpTool(
                 ? Number(args.height)
                 : hasInitAsset
                   ? undefined
-                  : (plainSize?.height ?? (wfDefaults?.height ?? 768)),
+                  : (plainSize?.height ?? (wfDefaults?.height ?? 896)),
             seed: args.seed !== undefined ? Number(args.seed) : -1,
             shotType: typeof args.shot_type === 'string' ? args.shot_type : undefined,
             initAssetId: typeof args.init_asset_id === 'string' ? args.init_asset_id : undefined,

@@ -8,6 +8,7 @@ import {
 import { createPageFromTemplate, getTemplateById } from '../shared/templates.ts';
 import {
   DEFAULT_WORKFLOW_PRESETS,
+  presetsMatchStockDefaults,
   resolveWorkflowConfig,
   type ResolvedWorkflowConfig,
 } from '../shared/workflows.ts';
@@ -218,12 +219,18 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (state.preferredLlm) setPreferredLlm(state.preferredLlm);
       if (state.preferredImageProvider) setPreferredImageProvider(state.preferredImageProvider);
       if (state.workflows.length) {
-        setWorkflows(state.workflows);
+        // Persisted stock defaults predate Krea2 becoming the default workflow: adopt the
+        // shipped presets wholesale so this studio follows it too. Anything the user edited
+        // or added keeps its own order and selection.
+        const untouched = presetsMatchStockDefaults(state.workflows);
+        const persistedWorkflows = untouched ? DEFAULT_WORKFLOW_PRESETS : state.workflows;
+        const persistedActiveId =
+          untouched && state.activeWorkflowId === 'wf-anima' ? null : state.activeWorkflowId;
+        setWorkflows(persistedWorkflows);
         const wf =
-          state.workflows.find((w) => w.id === state.activeWorkflowId) ?? state.workflows[0];
+          persistedWorkflows.find((w) => w.id === persistedActiveId) ?? persistedWorkflows[0];
         setActiveWorkflowId(wf.id);
-        const sf =
-          wf.subflows.find((s) => s.id === state.activeSubflowId) ?? wf.subflows[0] ?? null;
+        const sf = wf.subflows.find((s) => s.id === state.activeSubflowId) ?? wf.subflows[0] ?? null;
         setActiveSubflowId(sf?.id ?? null);
       }
       syncedAssetsRef.current = new Map((state.assets ?? []).map((a) => [a.id, a]));
@@ -564,7 +571,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     setWorkflows(DEFAULT_WORKFLOW_PRESETS);
     setActiveWorkflowId(DEFAULT_WORKFLOW_PRESETS[0].id);
     setActiveSubflowId(DEFAULT_WORKFLOW_PRESETS[0].subflows[0]?.id ?? null);
-    showToast('Restored Anima and Krea2 default workflows.');
+    showToast('Restored stock workflow presets — Krea2 is the active default.');
   }, [showToast]);
 
   const activePage = useMemo(() => {

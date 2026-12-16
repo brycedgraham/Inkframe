@@ -24,7 +24,7 @@ import { PageArtboard } from './PageArtboard.tsx';
 import { StudioImage } from './StudioImage.tsx';
 
 const STARTER_DIRECTIONS = [
-  'Use the active Anima workflow to storyboard Page 3 as a 2×2 comic grid of a rooftop lantern chase, generate the panels, and letter the dialogue.',
+  'Use the active Krea2 workflow to storyboard Page 3 as a 2×2 comic grid of a rooftop lantern chase, generate the panels, and letter the dialogue.',
   'Switch to the Krea2 Editorial Gouache Storybook workflow and create a new facing storybook spread continuing the observatory chapter.',
   'Add the golden_lantern_rim LoRA at 0.75 strength to the current subflow on the fly, then iterate on Panel 2 with dramatic twilight rim lighting.',
   'List all configured workflows and SwarmUI LoRAs, then recommend the best subflow for a moody noir alley confrontation.',

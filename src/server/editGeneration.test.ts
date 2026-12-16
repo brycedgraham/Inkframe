@@ -385,7 +385,7 @@ await test('swarm_generate_image with init_asset_id + <segment> sends initimage 
   const body = lastGenCall().body;
   assert.equal(body.initimage, uri);
   assert.equal(body.initimagecreativity, 0);
-  assert.equal(body.width, 1152, 'fix pass scales the source to the Anima workflow budget (1.0 MP)');
+  assert.equal(body.width, 1152, 'fix pass scales the source to the Krea2 workflow budget (1.0 MP)');
   assert.equal(body.height, 864);
 
   const asset = ctx.createdAssets[0];

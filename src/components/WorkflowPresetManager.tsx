@@ -127,7 +127,7 @@ export function WorkflowPresetManager() {
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#949BA8] hover:text-[#F3F4F6] border border-[#262A33] rounded-md transition-colors whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Restore Anima & Krea2
+            Restore Stock Presets
           </button>
           <button
             type="button"
