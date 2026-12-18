@@ -73,6 +73,9 @@ const messageColumns = db.prepare('PRAGMA table_info(messages)').all() as { name
 if (!messageColumns.some((c) => c.name === 'attachment_asset_ids')) {
   db.exec('ALTER TABLE messages ADD COLUMN attachment_asset_ids TEXT');
 }
+if (!messageColumns.some((c) => c.name === 'project_id')) {
+  db.exec('ALTER TABLE messages ADD COLUMN project_id TEXT');
+}
 
 function tx(fn: () => void): void {
   db.exec('BEGIN');
@@ -114,11 +117,11 @@ const upAsset = db.prepare(
 const delAsset = db.prepare('DELETE FROM assets WHERE id = ?');
 const delMessages = db.prepare('DELETE FROM messages');
 const upMessage = db.prepare(
-  'INSERT INTO messages (id, role, content, tool_calls, created_asset_ids, attachment_asset_ids, provider_used, timestamp) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+  'INSERT INTO messages (id, role, content, tool_calls, created_asset_ids, attachment_asset_ids, provider_used, timestamp, project_id) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
     'ON CONFLICT(id) DO UPDATE SET role = excluded.role, content = excluded.content, tool_calls = excluded.tool_calls, ' +
     'created_asset_ids = excluded.created_asset_ids, attachment_asset_ids = excluded.attachment_asset_ids, ' +
-    'provider_used = excluded.provider_used, timestamp = excluded.timestamp',
+    'provider_used = excluded.provider_used, timestamp = excluded.timestamp, project_id = excluded.project_id',
 );
 const upSetting = db.prepare(
   'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
@@ -169,7 +172,9 @@ export function getState(): ServerState {
   for (const row of qSettings.all() as { key: string; value: string }[]) settings.set(row.key, row.value);
 
   const projectRows = qAllProjects.all() as { id: string; data: string }[];
-  const project = projectRows.length ? (JSON.parse(projectRows[0].data) as StudioProject) : null;
+  const lastId = settings.get('lastProjectId');
+  const projectRow = (lastId && projectRows.find((r) => r.id === lastId)) || projectRows[0];
+  const project = projectRow ? (JSON.parse(projectRow.data) as StudioProject) : null;
 
   const workflows = (qWorkflows.all() as Record<string, unknown>[]).map((r) => ({
     id: r.id as string,
@@ -202,6 +207,7 @@ export function getState(): ServerState {
     attachmentAssetIds: r.attachment_asset_ids ? (JSON.parse(r.attachment_asset_ids as string)) : undefined,
     providerUsed: (r.provider_used as string) ?? undefined,
     timestamp: r.timestamp as string,
+    projectId: (r.project_id as string) ?? null,
   })) as DirectorMessage[];
 
   const empty = !projectRows.length && !workflows.length && !assets.length && !messages.length;
@@ -350,6 +356,7 @@ function writeMessages(messages: DirectorMessage[]): void {
       m.attachmentAssetIds ? JSON.stringify(m.attachmentAssetIds) : null,
       m.providerUsed ?? null,
       m.timestamp,
+      m.projectId ?? null,
     );
 }
 

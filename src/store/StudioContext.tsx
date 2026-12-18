@@ -769,11 +769,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         createdAssetIds: (result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
         providerUsed: result.providerUsed,
         timestamp: new Date().toISOString(),
+        projectId: project.id,
       };
       setMessages((prev) => [...prev, assistantMsg]);
       setLiveEvents([]);
     },
-    [applyExternalMutations],
+    [applyExternalMutations, project.id],
   );
 
   const stopOrphanPoll = useCallback(() => {
@@ -849,6 +850,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         content: trimmed,
         attachmentAssetIds: attachments?.length ? attachments.map((a) => a.id) : undefined,
         timestamp: new Date().toISOString(),
+        projectId: project.id,
       };
 
       const nextMessages = [...messages, userMsg];
@@ -949,6 +951,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [
       isDirectorThinking,
       messages,
+      project.id,
       project.systemPrompt,
       buildWorkspaceSnapshot,
       preferredLlm,
@@ -1304,6 +1307,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         }
         setProject(parsed.project);
         setActivePageId(parsed.project.pages[0].id);
+        void putSettings({ lastProjectId: parsed.project.id });
         if (Array.isArray(parsed.assets)) {
           setAssets(parsed.assets);
         }
@@ -1345,6 +1349,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         const { project: loaded } = await fetchProjectById(id);
         setProject(loaded);
         setActivePageId(loaded.pages?.[0]?.id ?? '');
+        void putSettings({ lastProjectId: id });
         showToast(`Loaded "${loaded.title.trim() || 'Untitled Project'}".`);
       } catch {
         showToast('Could not load that project.');
@@ -1370,7 +1375,16 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     setProject(STARTER_PROJECT);
     setActivePageId(STARTER_PROJECT.pages[0].id);
     setAssets(STARTER_ASSETS);
-    setMessages(STARTER_MESSAGES);
+    // Replace only the starter project's own rows; other projects' threads
+    // live in the same table and must survive the reset.
+    setMessages((prev) => {
+      const starterIds = new Set(STARTER_MESSAGES.map((m) => m.id));
+      return [
+        ...prev.filter((m) => m.projectId !== STARTER_PROJECT.id && !starterIds.has(m.id)),
+        ...STARTER_MESSAGES,
+      ];
+    });
+    void putSettings({ lastProjectId: STARTER_PROJECT.id });
     showToast('Restored starter comic & storybook project.');
   }, [showToast]);
 
@@ -1378,9 +1392,17 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     setProject(EMPTY_PROJECT);
     setActivePageId('');
     setAssets([]);
-    setMessages([]);
+    // Drop only the blank project's own rows so its thread starts empty
+    // without deleting other projects' messages.
+    setMessages((prev) => prev.filter((m) => m.projectId !== EMPTY_PROJECT.id));
+    void putSettings({ lastProjectId: EMPTY_PROJECT.id });
     showToast('Started a blank project.');
   }, [showToast]);
+
+  const visibleMessages = useMemo(
+    () => messages.filter((m) => m.projectId == null || m.projectId === project.id),
+    [messages, project.id],
+  );
 
   const value: StudioContextValue = {
     activeTab,
@@ -1392,7 +1414,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     assets,
     assetsById,
     jobs,
-    messages,
+    messages: visibleMessages,
     isDirectorThinking,
     directorError,
     orphanTurn,

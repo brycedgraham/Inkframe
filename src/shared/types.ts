@@ -158,6 +158,7 @@ export interface DirectorMessage {
   attachmentAssetIds?: string[];
   providerUsed?: string;
   timestamp: string;
+  projectId?: string | null;
 }
 
 export interface DirectorTurnResult {

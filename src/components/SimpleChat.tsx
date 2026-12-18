@@ -31,7 +31,7 @@ Tags go directly inside the \`prompt\` string; text after a tag applies to that 
 - \`<region:x,y,w,h,strength> prompt\` — alternate prompt for a rectangular area, no inpaint. \`<region:background> prompt\` targets everything else.
 - \`<segment:target,creativity,threshold> prompt\` — auto-mask inpaint pass (CLIPSeg text target like \`face\`, or \`yolo-model.pt\`). Creativity 0.2–0.4 for subtle refinement, 0.8–1.0 for full replacement. To inpaint an existing image, pass \`initimage\` with \`initimagecreativity\` 0.3–0.4 and include the segment tag.`;
 
-const STORAGE_KEY = 'inkframe-simple-messages';
+const storageKey = (projectId: string) => `inkframe-simple-messages-${projectId}`;
 const MAX_PERSISTED = 60;
 
 const STARTERS = [
@@ -60,9 +60,9 @@ function SimpleAssetImage({ id, title }: { id: string; title: string }) {
   );
 }
 
-function loadMessages(): DirectorMessage[] {
+function loadMessages(key: string): DirectorMessage[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as DirectorMessage[];
     return Array.isArray(parsed) ? parsed : [];
@@ -92,7 +92,7 @@ export function SimpleChat() {
     applyExternalMutations,
     interruptDirector,
   } = useStudio();
-  const [messages, setMessages] = useState<DirectorMessage[]>(loadMessages);
+  const [messages, setMessages] = useState<DirectorMessage[]>(() => loadMessages(storageKey(project.id)));
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
   const [activity, setActivity] = useState<string | null>(null);
@@ -103,9 +103,21 @@ export function SimpleChat() {
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
+  // Project switch while mounted: reload the new project's thread. The persist
+  // effect below runs in the same commit with the old thread, then re-runs
+  // after this reload and overwrites the key with the correct thread.
+  const bootedRef = useRef(false);
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-MAX_PERSISTED)));
-  }, [messages]);
+    if (!bootedRef.current) {
+      bootedRef.current = true;
+      return;
+    }
+    setMessages(loadMessages(storageKey(project.id)));
+  }, [project.id]);
+
+  useEffect(() => {
+    localStorage.setItem(storageKey(project.id), JSON.stringify(messages.slice(-MAX_PERSISTED)));
+  }, [messages, project.id]);
 
   useEffect(() => {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
