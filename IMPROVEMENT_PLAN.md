@@ -4,6 +4,19 @@ Derived from an architectural + UI design review on 2026-12-19. All findings are
 (read-only) evidence; no live tests were run (agent shares GPU/VRAM with the app).
 Baseline check: `tsc --noEmit` (TS 7.0.2 native) passes clean across 334 files.
 
+## Execution status (2026-12-19)
+
+- **P0 pressure removal — done** (all six items; each landed with unit tests and live UI checks).
+- **P1 structural — done**: job persistence + boot recovery, god-context split into four providers,
+  shared chat components + cross-project race fix + AbortController, undo/redo stack, message delta
+  writes + `/api/state` split, LAN bearer auth (`INKFRAME_TOKEN`, mutating routes only).
+- **P2 polish — done**: SSE `: ping` heartbeat, shared `Modal` (focus trap / Esc / focus restore)
+  adopted by all four overlays, artboard keyboard placement + rAF-coalesced drag with exact commit,
+  StudioImage skeleton, inline SVG favicon + `theme-color`, third webfont dropped.
+- **Open**: mobile posture decision (P2 section) and live GPU verification —
+  `scripts/verify-edit-gpu.ts`, full test suite on the GPU box, observing a `: ping` on a >15 s
+  director SSE turn. Needs a smaller loaded model to free VRAM first.
+
 ## Review snapshot (evidence for the items below)
 
 ### Server
