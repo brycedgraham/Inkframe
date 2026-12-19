@@ -185,11 +185,9 @@ export function McpBridgeView() {
 
       const meta = json?.result?._meta;
       if (meta) {
-        applyExternalMutations(
-          meta.mutations ?? [],
-          meta.createdJobs ?? [],
-          meta.createdAssets ?? [],
-        );
+        applyExternalMutations(meta.mutations ?? [], meta.createdJobs ?? [], meta.createdAssets ?? [], {
+          external: true,
+        });
       }
       await refreshServerState();
     } catch (err) {

@@ -7,9 +7,11 @@ import {
   Image as ImageIcon,
   Library,
   Menu,
+  Redo2,
   RotateCcw,
   Save,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -43,6 +45,10 @@ export function TopBar() {
     saveCurrentProject,
     loadSavedProject,
     deleteSavedProject,
+    canUndo,
+    canRedo,
+    undoPages,
+    redoPages,
   } = useProjectStudio();
   const { assetsById } = useQueueStudio();
   const [exportOpen, setExportOpen] = useState(false);
@@ -147,6 +153,28 @@ export function TopBar() {
           >
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={undoPages}
+              disabled={!canUndo}
+              aria-label="Undo last page edit (Ctrl+Z)"
+              title="Undo last page edit (Ctrl+Z)"
+              className="p-2 text-[#949BA8] hover:text-[#F3F4F6] hover:bg-[#1D2028] disabled:opacity-30 disabled:hover:bg-transparent rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93B] focus-visible:outline-offset-2"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={redoPages}
+              disabled={!canRedo}
+              aria-label="Redo last page edit (Ctrl+Shift+Z)"
+              title="Redo last page edit (Ctrl+Shift+Z)"
+              className="p-2 text-[#949BA8] hover:text-[#F3F4F6] hover:bg-[#1D2028] disabled:opacity-30 disabled:hover:bg-transparent rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93B] focus-visible:outline-offset-2"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => {

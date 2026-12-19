@@ -222,7 +222,7 @@ export function SimpleChat() {
               (ev.result.mutations ?? []) as WorkspaceMutation[],
               (ev.result.createdJobs ?? []) as GenerationJob[],
               (ev.result.createdAssets ?? []) as GeneratedAsset[],
-              turnProjectId,
+              { ownerProjectId: turnProjectId },
             );
             if (!live()) return;
             setLiveEvents([]);

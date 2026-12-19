@@ -21,6 +21,7 @@ import {
   resolveWorkflowConfig,
   type ResolvedWorkflowConfig,
 } from '../shared/workflows.ts';
+import { pushPast, redoStep, undoStep, type HistoryStep } from '../shared/history.ts';
 import { visibleForProject } from '../shared/visibility.ts';
 import type {
   DirectorMessage,
@@ -83,6 +84,10 @@ interface StudioContextValue {
   activePageId: string;
   activePage: PageData;
   setActivePageId: (id: string) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  undoPages: () => void;
+  redoPages: () => void;
   assets: GeneratedAsset[];
   assetsById: Map<string, GeneratedAsset>;
   jobs: GenerationJob[];
@@ -167,7 +172,7 @@ interface StudioContextValue {
     mutations: WorkspaceMutation[],
     newJobs?: GenerationJob[],
     newAssets?: GeneratedAsset[],
-    ownerProjectId?: string,
+    opts?: { ownerProjectId?: string; external?: boolean },
   ) => void;
   exportProjectJson: () => void;
   importProjectJson: (jsonText: string) => void;
@@ -193,6 +198,10 @@ type ProjectCtxValue = Pick<
   | 'activePageId'
   | 'activePage'
   | 'setActivePageId'
+  | 'canUndo'
+  | 'canRedo'
+  | 'undoPages'
+  | 'redoPages'
   | 'updateProjectMeta'
   | 'addPage'
   | 'deletePage'
@@ -286,6 +295,10 @@ type SharedCtxValue = Pick<
   | 'refreshServerState'
 >;
 
+// Rapid edits on the same element (a panel drag, typing a caption) coalesce
+// into one undo step instead of flooding the bounded snapshot stack.
+const PAGES_EDIT_COALESCE_MS = 1200;
+
 const ProjectContext = createContext<ProjectCtxValue | null>(null);
 const DirectorContext = createContext<DirectorCtxValue | null>(null);
 const QueueContext = createContext<QueueCtxValue | null>(null);
@@ -297,6 +310,86 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [activeTab, setActiveTab] = useState<NavTab>('studio');
   const [project, setProject] = useState<StudioProject>(EMPTY_PROJECT);
   const [activePageId, setActivePageId] = useState<string>('');
+
+  // Undo/redo over page edits: every mutation that changes project.pages is
+  // preceded by a snapshot push (bounded in shared/history.ts). Ctrl+Z pops.
+  const pagesRef = useRef(project.pages);
+  pagesRef.current = project.pages;
+  const pastPagesRef = useRef<PageData[][]>([]);
+  const futurePagesRef = useRef<PageData[][]>([]);
+  const lastEditKeyRef = useRef<string | null>(null);
+  const lastEditAtRef = useRef(0);
+  const [historyTick, setHistoryTick] = useState(0);
+
+  const clearPagesHistory = useCallback(() => {
+    pastPagesRef.current = [];
+    futurePagesRef.current = [];
+    lastEditKeyRef.current = null;
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const recordPages = useCallback((key?: string) => {
+    const now = Date.now();
+    if (key && lastEditKeyRef.current === key && now - lastEditAtRef.current < PAGES_EDIT_COALESCE_MS) {
+      lastEditAtRef.current = now;
+      return;
+    }
+    lastEditKeyRef.current = key ?? null;
+    lastEditAtRef.current = now;
+    const next = pushPast(pastPagesRef.current, pagesRef.current);
+    if (next === pastPagesRef.current) return; // no-op edit, nothing to snapshot
+    pastPagesRef.current = next;
+    futurePagesRef.current = [];
+    setHistoryTick((t) => t + 1);
+  }, []);
+
+  const restorePages = useCallback(
+    (step: HistoryStep<PageData[]>) => {
+      pastPagesRef.current = step.past;
+      futurePagesRef.current = step.future;
+      lastEditKeyRef.current = null;
+      setHistoryTick((t) => t + 1);
+      setProject((p) => ({ ...p, pages: step.state, updatedAt: new Date().toISOString() }));
+      if (!step.state.some((pg) => pg.id === activePageId)) {
+        setActivePageId(step.state[0]?.id ?? '');
+      }
+    },
+    [activePageId],
+  );
+
+  const undoPages = useCallback(() => {
+    const step = undoStep(pastPagesRef.current, futurePagesRef.current, pagesRef.current);
+    if (step) restorePages(step);
+  }, [restorePages]);
+
+  const redoPages = useCallback(() => {
+    const step = redoStep(pastPagesRef.current, futurePagesRef.current, pagesRef.current);
+    if (step) restorePages(step);
+  }, [restorePages]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return; // let text fields handle their own undo
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redoPages();
+        else undoPages();
+      } else if (key === 'y') {
+        e.preventDefault();
+        redoPages();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undoPages, redoPages]);
   const [assets, setAssets] = useState<GeneratedAsset[]>([]);
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [messages, setMessages] = useState<DirectorMessage[]>([]);
@@ -366,6 +459,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (!mounted) return;
       if (state.project) {
         setProject(state.project);
+        clearPagesHistory();
         if (state.project.pages?.length) {
           setActivePageId(
             state.project.pages.some((p) => p.id === state.activePageId)
@@ -763,7 +857,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       mutations: WorkspaceMutation[],
       newJobs?: GenerationJob[],
       newAssets?: GeneratedAsset[],
-      ownerProjectId?: string,
+      opts?: { ownerProjectId?: string; external?: boolean },
     ) => {
       if (newAssets?.length) {
         mergeServerAssets(newAssets);
@@ -803,11 +897,24 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (pageMutations.length > 0) {
+        recordPages();
+        const graftsLoaded =
+          !opts?.ownerProjectId || opts.ownerProjectId === projectRef.current;
+        if (graftsLoaded && opts?.external) {
+          const touchedPages = new Set<string>();
+          for (const m of pageMutations) {
+            if (m.type === 'upsert_page') touchedPages.add(m.page.id);
+            else if ('pageId' in m) touchedPages.add(m.pageId);
+          }
+          if (touchedPages.has(activePageId)) {
+            showToast('Director changed this page — Ctrl+Z to undo.');
+          }
+        }
         setProject((prev) => {
           // Mutations from a turn sent on another project (abandoned mid-flight
           // by a switch) must not be grafted onto the currently loaded project;
           // the server holds them and they surface when that project reloads.
-          if (ownerProjectId && prev.id !== ownerProjectId) return prev;
+          if (opts?.ownerProjectId && prev.id !== opts.ownerProjectId) return prev;
           const pages = [...prev.pages];
           for (const m of pageMutations) {
             if (m.type === 'upsert_page') {
@@ -889,7 +996,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         setActivePageId(latestPageId);
       }
     },
-    [mergeServerAssets, addLoraToSubflow],
+    [mergeServerAssets, addLoraToSubflow, recordPages, showToast, activePageId],
   );
 
   const buildWorkspaceSnapshot = useCallback((): WorkspaceSnapshot => {
@@ -938,7 +1045,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         (result.createdAssets ?? []).map((a: GeneratedAsset) =>
           a.projectId == null ? { ...a, projectId: turnProjectId } : a,
         ),
-        turnProjectId,
+        { ownerProjectId: turnProjectId },
       );
       const assistantMsg: DirectorMessage = {
         id: `msg-${Date.now()}-ai-${shortId()}`,
@@ -1188,6 +1295,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       const id = `page-${Date.now().toString(36)}-${shortId()}`;
       const title = mode === 'comic' ? `Page ${nextNum} — Comic Grid` : `Page ${nextNum} — Storybook Spread`;
       const page = createPageFromTemplate(id, nextNum, title, mode, templateId);
+      recordPages();
       setProject((prev) => ({
         ...prev,
         pages: [...prev.pages, page],
@@ -1196,7 +1304,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setActivePageId(id);
       showToast(`Added ${title}.`);
     },
-    [project.pages.length, showToast],
+    [project.pages.length, recordPages, showToast],
   );
 
   const deletePage = useCallback(
@@ -1205,6 +1313,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         showToast('A project must contain at least one page.');
         return;
       }
+      recordPages();
       setProject((prev) => {
         const remaining = prev.pages
           .filter((p) => p.id !== pageId)
@@ -1214,18 +1323,19 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         }
         return { ...prev, pages: remaining, updatedAt: new Date().toISOString() };
       });
-      showToast('Page removed.');
+        showToast('Page removed.');
     },
-    [project.pages.length, activePageId, showToast],
+    [project.pages.length, activePageId, recordPages, showToast],
   );
 
   const updatePage = useCallback((pageId: string, updater: (page: PageData) => PageData) => {
+    recordPages(`page:${pageId}`);
     setProject((prev) => ({
       ...prev,
       pages: prev.pages.map((p) => (p.id === pageId ? updater(p) : p)),
       updatedAt: new Date().toISOString(),
     }));
-  }, []);
+  }, [recordPages]);
 
   const applyPageTemplate = useCallback(
     (pageId: string, mode: PageMode, templateId: string) => {
@@ -1517,6 +1627,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           throw new Error('JSON file does not contain a valid Inkframe project.');
         }
         setProject(parsed.project);
+        clearPagesHistory();
         setActivePageId(parsed.project.pages[0].id);
         void putSettings({ lastProjectId: parsed.project.id });
         if (Array.isArray(parsed.assets)) {
@@ -1572,6 +1683,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       try {
         const { project: loaded } = await fetchProjectById(id);
         setProject(loaded);
+        clearPagesHistory();
         setActivePageId(loaded.pages?.[0]?.id ?? '');
         void putSettings({ lastProjectId: id });
         showToast(`Loaded "${loaded.title.trim() || 'Untitled Project'}".`);
@@ -1597,6 +1709,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   const resetDemoProject = useCallback(async () => {
     setProject(STARTER_PROJECT);
+    clearPagesHistory();
     setActivePageId(STARTER_PROJECT.pages[0].id);
     // Replace only the starter project's own rows; other projects' assets
     // live in the same table and must survive the reset.
@@ -1620,6 +1733,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   const startBlankProject = useCallback(async () => {
     setProject(EMPTY_PROJECT);
+    clearPagesHistory();
     setActivePageId('');
     // Drop only the blank project's own rows so its thread starts empty
     // without deleting other projects' messages or assets.
@@ -1654,6 +1768,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       activePageId,
       activePage,
       setActivePageId,
+      canUndo: pastPagesRef.current.length > 0,
+      canRedo: futurePagesRef.current.length > 0,
+      undoPages,
+      redoPages,
       updateProjectMeta,
       addPage,
       deletePage,
@@ -1679,6 +1797,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       activePageId,
       activePage,
       setActivePageId,
+      historyTick,
+      undoPages,
+      redoPages,
       updateProjectMeta,
       addPage,
       deletePage,
