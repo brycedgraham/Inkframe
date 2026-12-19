@@ -163,7 +163,7 @@ await test('uploaded asset files and per-message attachment IDs survive a save/g
     pages: [],
     updatedAt: new Date().toISOString(),
   });
-  store.saveMessages([
+  store.saveProjectMessages('project-1', [
     {
       id: 'msg-1',
       role: 'user',
@@ -182,10 +182,13 @@ await test('uploaded asset files and per-message attachment IDs survive a save/g
   ]);
 
   const state = store.getState();
-  assert.deepEqual(state.messages[0].attachmentAssetIds, ['upload-roundtrip']);
-  assert.equal(state.messages[1].attachmentAssetIds, undefined);
-  assert.deepEqual(state.messages[1].createdAssetIds, ['gen-1']);
-  assert.equal(state.messages[1].providerUsed, 'OpenAI (gpt-test-mini)');
+  assert.ok(!('messages' in state), 'getState payload must stay message-free');
+  const messages = store.listMessages('project-1', 100);
+  assert.deepEqual(messages.map((m) => m.id), ['msg-1', 'msg-2']);
+  assert.deepEqual(messages[0].attachmentAssetIds, ['upload-roundtrip']);
+  assert.equal(messages[1].attachmentAssetIds, undefined);
+  assert.deepEqual(messages[1].createdAssetIds, ['gen-1']);
+  assert.equal(messages[1].providerUsed, 'OpenAI (gpt-test-mini)');
 
   store.saveAssets([
     {

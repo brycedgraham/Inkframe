@@ -70,3 +70,35 @@ await test('safeId accepts app-shaped ids and rejects traversal shapes', () => {
     assert.equal(store.safeId(id), false, `"${id}" must be rejected`);
   }
 });
+
+function threadMsg(id: string, content: string, timestampMs: number) {
+  return { id, role: 'user' as const, content, timestamp: new Date(timestampMs).toISOString() };
+}
+
+await test('per-project threads persist as deltas that never touch other projects', () => {
+  store.saveProjectMessages('p-a', [threadMsg('m1', 'a', 1000), threadMsg('m2', 'b', 2000)]);
+  store.saveProjectMessages('p-b', [threadMsg('m3', 'c', 1500)]);
+  store.saveProjectMessages('p-a', [
+    threadMsg('m1', 'a', 1000),
+    threadMsg('m2', 'b', 2000),
+    threadMsg('m4', 'd', 3000),
+  ]);
+
+  assert.deepEqual(store.listMessages('p-b', 50).map((m) => m.id), ['m3'], "B's thread must survive A's append");
+  assert.deepEqual(store.listMessages('p-a', 50).map((m) => m.id), ['m1', 'm2', 'm4']);
+
+  // A trimmed tail prunes only its own project's rows.
+  store.saveProjectMessages('p-a', [threadMsg('m4', 'd', 3000)]);
+  assert.deepEqual(store.listMessages('p-a', 50).map((m) => m.id), ['m4']);
+  assert.deepEqual(store.listMessages('p-b', 50).map((m) => m.id), ['m3']);
+
+  store.saveProjectMessages('p-b', []);
+  assert.equal(store.listMessages('p-b', 50).length, 0);
+  assert.equal(store.listMessages('p-a', 50).length, 1);
+});
+
+await test('listMessages returns the newest window in chronological order', () => {
+  const all = Array.from({ length: 6 }, (_, i) => threadMsg(`seq-${i}`, `c${i}`, 1000 + i * 1000));
+  store.saveProjectMessages('p-window', all);
+  assert.deepEqual(store.listMessages('p-window', 3).map((m) => m.id), ['seq-3', 'seq-4', 'seq-5']);
+});

@@ -15,7 +15,6 @@ export interface ServerState {
   activeSubflowId: string | null;
   activePageId: string | null;
   assets: GeneratedAsset[];
-  messages: DirectorMessage[];
   preferredLlm: LlmProviderId | null;
   preferredImageProvider: ImageProviderId | null;
   directorContextMessages: number;
@@ -69,11 +68,14 @@ export const postAsset = (asset: GeneratedAsset) =>
 export const deleteAssetRemote = (id: string) =>
   fetch(`/api/assets/${id}`, { method: 'DELETE' }).then(json);
 
-export const putMessages = (messages: DirectorMessage[]) =>
+export const getMessages = (projectId: string): Promise<{ messages: DirectorMessage[] }> =>
+  fetch(`/api/messages/${encodeURIComponent(projectId)}?limit=200`).then(json);
+
+export const putMessages = (projectId: string, messages: DirectorMessage[]) =>
   fetch('/api/messages', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({ projectId, messages }),
   }).then(json);
 
 export const putSettings = (settings: Record<string, string>) =>

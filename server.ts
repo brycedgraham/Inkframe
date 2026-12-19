@@ -21,10 +21,11 @@ import {
   getProjectById,
   getState,
   importState,
+  listMessages,
   listProjects,
   safeId,
   saveAssets,
-  saveMessages,
+  saveProjectMessages,
   saveProject,
   saveWorkflows,
   setSetting,
@@ -376,10 +377,19 @@ async function startServer() {
     }
   });
 
+  app.get('/api/messages/:projectId', (req, res) => {
+    if (!safeId(req.params.projectId)) return void res.status(400).json({ error: 'unsafe project id' });
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+    res.json({ messages: listMessages(req.params.projectId, limit) });
+  });
+
   app.put('/api/messages', (req, res) => {
-    const body = req.body as { messages?: unknown };
+    const body = req.body as { projectId?: unknown; messages?: unknown };
+    if (typeof body.projectId !== 'string' || !safeId(body.projectId)) {
+      return void res.status(400).json({ error: 'projectId required' });
+    }
     if (!Array.isArray(body.messages)) return void res.status(400).json({ error: 'messages required' });
-    saveMessages(body.messages as Parameters<typeof saveMessages>[0]);
+    saveProjectMessages(body.projectId, body.messages as Parameters<typeof saveProjectMessages>[1]);
     res.json({ ok: true });
   });
 

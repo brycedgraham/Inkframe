@@ -91,6 +91,19 @@ if (!assetColumns.some((c) => c.name === 'project_id')) {
   db.exec('ALTER TABLE assets ADD COLUMN project_id TEXT');
 }
 
+// Rows written before messages were per-project carry a NULL project_id. Stamp
+// them onto the project that was open at boot so reads and writes stay strictly
+// per-project; with no project yet the statement is a harmless no-op.
+function stampOrphanMessages(): void {
+  db.exec(
+    'UPDATE messages SET project_id = COALESCE(' +
+      "(SELECT value FROM settings WHERE key = 'lastProjectId'), " +
+      '(SELECT id FROM projects ORDER BY updated_at DESC LIMIT 1)) ' +
+      'WHERE project_id IS NULL',
+  );
+}
+stampOrphanMessages();
+
 function tx(fn: () => void): void {
   db.exec('BEGIN');
   try {
@@ -105,7 +118,9 @@ function tx(fn: () => void): void {
 const qAllProjects = db.prepare('SELECT id, data FROM projects ORDER BY updated_at DESC');
 const qWorkflows = db.prepare('SELECT * FROM workflows ORDER BY sort ASC');
 const qAssets = db.prepare('SELECT * FROM assets ORDER BY created_at DESC');
-const qMessages = db.prepare('SELECT * FROM messages ORDER BY timestamp ASC');
+const qProjectMessages = db.prepare(
+  'SELECT * FROM (SELECT * FROM messages WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?) ORDER BY timestamp ASC',
+);
 const qSettings = db.prepare('SELECT key, value FROM settings');
 const qSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const qAssetPath = db.prepare('SELECT path, mime FROM assets WHERE id = ?');
@@ -202,7 +217,6 @@ export interface ServerState {
   activeSubflowId: string | null;
   activePageId: string | null;
   assets: GeneratedAsset[];
-  messages: DirectorMessage[];
   preferredLlm: LlmProviderId | null;
   preferredImageProvider: ImageProviderId | null;
   directorContextMessages: number;
@@ -240,19 +254,7 @@ export function getState(): ServerState {
     projectId: (r.project_id as string) ?? null,
   })) as GeneratedAsset[];
 
-  const messages = (qMessages.all() as Record<string, unknown>[]).map((r) => ({
-    id: r.id as string,
-    role: r.role as DirectorMessage['role'],
-    content: r.content as string,
-    toolCalls: r.tool_calls ? (JSON.parse(r.tool_calls as string)) : undefined,
-    createdAssetIds: r.created_asset_ids ? (JSON.parse(r.created_asset_ids as string)) : undefined,
-    attachmentAssetIds: r.attachment_asset_ids ? (JSON.parse(r.attachment_asset_ids as string)) : undefined,
-    providerUsed: (r.provider_used as string) ?? undefined,
-    timestamp: r.timestamp as string,
-    projectId: (r.project_id as string) ?? null,
-  })) as DirectorMessage[];
-
-  const empty = !projectRows.length && !workflows.length && !assets.length && !messages.length;
+  const empty = !projectRows.length && !workflows.length && !assets.length;
 
   return {
     empty,
@@ -262,11 +264,26 @@ export function getState(): ServerState {
     activeSubflowId: settings.get('activeSubflowId') ?? null,
     activePageId: settings.get('activePageId') ?? null,
     assets,
-    messages,
     preferredLlm: (settings.get('preferredLlm') as LlmProviderId) ?? null,
     preferredImageProvider: (settings.get('preferredImageProvider') as ImageProviderId) ?? null,
     directorContextMessages: Number(settings.get('directorContextMessages')) || 32,
   };
+}
+const mapMessageRow = (r: Record<string, unknown>): DirectorMessage => ({
+  id: r.id as string,
+  role: r.role as DirectorMessage['role'],
+  content: r.content as string,
+  toolCalls: r.tool_calls ? JSON.parse(r.tool_calls as string) : undefined,
+  createdAssetIds: r.created_asset_ids ? JSON.parse(r.created_asset_ids as string) : undefined,
+  attachmentAssetIds: r.attachment_asset_ids ? JSON.parse(r.attachment_asset_ids as string) : undefined,
+  providerUsed: (r.provider_used as string) ?? undefined,
+  timestamp: r.timestamp as string,
+  projectId: (r.project_id as string) ?? null,
+});
+
+// Newest `limit` messages for one project, returned oldest-first.
+export function listMessages(projectId: string, limit: number): DirectorMessage[] {
+  return (qProjectMessages.all(projectId, limit) as Record<string, unknown>[]).map(mapMessageRow);
 }
 
 /** Single studio setting by key; undefined when never written. */
@@ -434,8 +451,33 @@ function writeMessages(messages: DirectorMessage[]): void {
     );
 }
 
-export function saveMessages(messages: DirectorMessage[]): void {
-  tx(() => writeMessages(messages));
+// Delta write for one project's thread: upsert every row given, then prune rows
+// this project no longer holds. Other projects' threads are never touched, so a
+// client persisting its own tail cannot clobber the rest of the table.
+export function saveProjectMessages(projectId: string, messages: DirectorMessage[]): void {
+  tx(() => {
+    for (const m of messages)
+      upMessage.run(
+        m.id,
+        m.role,
+        m.content,
+        m.toolCalls ? JSON.stringify(m.toolCalls) : null,
+        m.createdAssetIds ? JSON.stringify(m.createdAssetIds) : null,
+        m.attachmentAssetIds ? JSON.stringify(m.attachmentAssetIds) : null,
+        m.providerUsed ?? null,
+        m.timestamp,
+        m.projectId ?? projectId,
+      );
+    if (!messages.length) {
+      delMessagesByProject.run(projectId);
+      return;
+    }
+    const placeholders = messages.map(() => '?').join(', ');
+    db.prepare(`DELETE FROM messages WHERE project_id = ? AND id NOT IN (${placeholders})`).run(
+      projectId,
+      ...messages.map((m) => m.id),
+    );
+  });
 }
 
 export function setSetting(key: string, value: string): void {
@@ -458,7 +500,10 @@ export function importState(state: {
     if (state.workflows?.length)
       writeWorkflows(state.workflows, state.activeWorkflowId ?? null, state.activeSubflowId ?? null);
     if (state.assets?.length) saveAssets(state.assets);
-    if (state.messages?.length) writeMessages(state.messages);
+    if (state.messages?.length) {
+      writeMessages(state.messages);
+      stampOrphanMessages();
+    }
     if (state.preferredLlm) upSetting.run('preferredLlm', state.preferredLlm);
     if (state.preferredImageProvider) upSetting.run('preferredImageProvider', state.preferredImageProvider);
     if (state.activePageId) upSetting.run('activePageId', state.activePageId);

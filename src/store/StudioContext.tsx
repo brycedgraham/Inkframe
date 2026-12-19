@@ -57,6 +57,7 @@ import {
   deleteProjectRemote,
   fetchProjectById,
   fetchState,
+  getMessages,
   importState,
   listProjects,
   postAsset,
@@ -432,7 +433,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   // abandoned by a project switch are discarded instead of polluting the view.
   const directorAbortRef = useRef<AbortController | null>(null);
   const projectRef = useRef(project.id);
-  projectRef.current = project.id;
+projectRef.current = project.id;
+// Project whose persisted thread currently backs `messages`; the persist timer
+// stays parked until this matches the visible project, so switching projects can
+// never stamp one project's chat rows onto another.
+const messagesLoadedForRef = useRef<string | null>(null);
   const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
 
   const showToast = useCallback((msg: string) => {
@@ -469,7 +474,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setAssets(state.assets ?? []);
-      setMessages(state.messages ?? []);
+      if (state.project) {
+        const thread = await getMessages(state.project.id);
+        if (!mounted) return;
+        setMessages(thread.messages);
+        messagesLoadedForRef.current = state.project.id;
+      } else {
+        // Fresh install: the in-memory starter script is authoritative.
+        messagesLoadedForRef.current = project.id;
+      }
       if (state.preferredLlm) setPreferredLlm(state.preferredLlm);
       if (state.preferredImageProvider) setPreferredImageProvider(state.preferredImageProvider);
       if (state.directorContextMessages) setDirectorContextMessagesState(state.directorContextMessages);
@@ -506,7 +519,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => {
       void putProject(project);
       void putWorkflows(workflows, activeWorkflowId, activeSubflowId);
-      void putMessages(messages);
       void putSettings({
         preferredLlm,
         preferredImageProvider,
@@ -518,13 +530,20 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     hydrated,
     project,
     activePageId,
-    messages,
     preferredLlm,
     preferredImageProvider,
     workflows,
     activeWorkflowId,
     activeSubflowId,
   ]);
+
+  // Message threads are per project; persist the visible one only after its own
+  // load has landed (see messagesLoadedForRef).
+  useEffect(() => {
+    if (!hydrated || messagesLoadedForRef.current !== project.id) return;
+    const timer = window.setTimeout(() => void putMessages(project.id, messages), 350);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, project.id, messages]);
 
   // Sync assets row-by-row: post added/changed, delete removed.
   useEffect(() => {
@@ -1684,6 +1703,18 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         const { project: loaded } = await fetchProjectById(id);
         setProject(loaded);
         clearPagesHistory();
+        messagesLoadedForRef.current = null;
+        getMessages(id)
+          .then((thread) => {
+            if (projectRef.current !== id) return;
+            setMessages(thread.messages);
+            messagesLoadedForRef.current = id;
+          })
+          .catch(() => {
+            if (projectRef.current !== id) return;
+            setMessages([]);
+            messagesLoadedForRef.current = id;
+          });
         setActivePageId(loaded.pages?.[0]?.id ?? '');
         void putSettings({ lastProjectId: id });
         showToast(`Loaded "${loaded.title.trim() || 'Untitled Project'}".`);
@@ -1720,13 +1751,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         ...STARTER_ASSETS.map((a) => ({ ...a, projectId: STARTER_PROJECT.id })),
       ];
     });
-    setMessages((prev) => {
-      const starterIds = new Set(STARTER_MESSAGES.map((m) => m.id));
-      return [
-        ...prev.filter((m) => m.projectId !== STARTER_PROJECT.id && !starterIds.has(m.id)),
-        ...STARTER_MESSAGES,
-      ];
-    });
+    // Per-project threads: the reset installs the starter script wholesale; other
+    // projects' messages stay untouched in SQLite.
+    setMessages(STARTER_MESSAGES);
+    messagesLoadedForRef.current = STARTER_PROJECT.id;
     void putSettings({ lastProjectId: STARTER_PROJECT.id });
     showToast('Restored starter comic & storybook project.');
   }, [showToast]);
@@ -1735,10 +1763,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     setProject(EMPTY_PROJECT);
     clearPagesHistory();
     setActivePageId('');
-    // Drop only the blank project's own rows so its thread starts empty
-    // without deleting other projects' messages or assets.
+    // Other projects' rows stay untouched in SQLite; the persist timer prunes
+    // this project's own thread to empty on its next tick.
     setAssets((prev) => prev.filter((a) => a.projectId !== EMPTY_PROJECT.id));
-    setMessages((prev) => prev.filter((m) => m.projectId !== EMPTY_PROJECT.id));
+    setMessages([]);
+    messagesLoadedForRef.current = EMPTY_PROJECT.id;
     void putSettings({ lastProjectId: EMPTY_PROJECT.id });
     showToast('Started a blank project.');
   }, [showToast]);
