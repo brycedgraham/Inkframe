@@ -124,6 +124,15 @@ function getOpenAiBaseUrl(): string {
   }
 }
 
+const DEFAULT_OPENAI_IMAGE_TIMEOUT_MS = 180_000;
+
+// Env-override shape mirrors SWARMUI_GEN_TIMEOUT_MS so both provider ceilings
+// are tuned the same way.
+function openAiImageTimeoutMs(): number {
+  const raw = Number(process.env.OPENAI_IMAGE_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_OPENAI_IMAGE_TIMEOUT_MS;
+}
+
 async function generateWithOpenAI(
   params: GenerationParams,
   signal?: AbortSignal,
@@ -151,31 +160,42 @@ async function generateWithOpenAI(
     .filter(Boolean)
     .join('. ');
 
-  const response = await fetch(`${baseUrl}/images/generations`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-1',
-      prompt: promptWithHints,
-      n: 1,
-      size,
-      response_format: 'b64_json',
-    }),
-    signal,
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`OpenAI Images API failed (${response.status}): ${errText.slice(0, 240)}`);
+  // A hung provider request would hold its queue slot open forever; cap it.
+  const timeoutSignal = AbortSignal.timeout(openAiImageTimeoutMs());
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  let json: { data?: Array<{ b64_json?: string; url?: string }> } | undefined;
+  try {
+    const response = await fetch(`${baseUrl}/images/generations`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: process.env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-1',
+        prompt: promptWithHints,
+        n: 1,
+        size,
+        response_format: 'b64_json',
+      }),
+      signal: requestSignal,
+    });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw new Error(`OpenAI Images API failed (${response.status}): ${errText.slice(0, 240)}`);
+    }
+    json = (await response.json()) as typeof json;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    const name = (err as Error | undefined)?.name;
+    if (name === 'AbortError' || name === 'TimeoutError') {
+      throw new Error(`OpenAI image generation timed out after ${openAiImageTimeoutMs()} ms.`, {
+        cause: err,
+      });
+    }
+    throw err;
   }
-
-  const json = (await response.json()) as {
-    data?: Array<{ b64_json?: string; url?: string }>;
-  };
-  const item = json.data?.[0];
+  const item = json?.data?.[0];
   if (item?.b64_json) {
     return {
       dataUrl: `data:image/png;base64,${item.b64_json}`,

@@ -1,4 +1,11 @@
-import { FunctionDeclaration, GoogleGenAI, Type, type Content, type Part } from '@google/genai';
+import {
+  FunctionDeclaration,
+  GoogleGenAI,
+  Type,
+  type Content,
+  type GenerateContentResponse,
+  type Part,
+} from '@google/genai';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -96,6 +103,29 @@ After every swarm_generate_image, swarm_edit_image, or studio_inspect_asset call
 - Creator uploads: user messages may attach creator-uploaded images; their asset IDs are listed inline in "[Creator-uploaded image(s) attached: …]". Uploaded images are ordinary studio assets — swarm_edit_image (reference_asset_ids) and swarm_generate_image (init_asset_id) accept them. When asked to edit, remix, or restyle an attached image, call the edit tool on that asset ID; never claim you edited it without a successful tool call.
 - Older attached images are evicted automatically (rolling window of 6); call studio_inspect_asset to look at an evicted or earlier asset again.
 - After studio_render_page, judge bubble/tail placement, lettering fit inside bubble bounds, text overflow past panel edges, and caption/prose readability; at most 2 layout iterations per page, then report.`;
+
+// Per-request ceiling for director LLM calls: a hung provider would otherwise
+// hold its turn (and the queue's head slot) open indefinitely.
+const DEFAULT_DIRECTOR_LLM_TIMEOUT_MS = 300_000;
+
+function llmTimeoutMs(): number {
+  const raw = Number(process.env.DIRECTOR_LLM_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 1000 ? Math.floor(raw) : DEFAULT_DIRECTOR_LLM_TIMEOUT_MS;
+}
+
+function directorLlmSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(llmTimeoutMs());
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+// Timeouts surface as opaque AbortErrors; name the ceiling that fired.
+function rethrowLlmTimeout(err: unknown): never {
+  const name = (err as Error | undefined)?.name;
+  if (name === 'AbortError' || name === 'TimeoutError') {
+    throw new Error(`Director LLM call timed out after ${llmTimeoutMs()} ms.`, { cause: err });
+  }
+  throw err;
+}
 
 const MAX_STEPS = 16;
 const VISION_WINDOW = 6;
@@ -408,14 +438,14 @@ async function runOpenAiLoop(
           tools,
           tool_choice: 'auto',
         }),
-        signal,
+        signal: directorLlmSignal(signal),
       });
     let response: Response;
     try {
       response = await postChat();
     } catch (err) {
       if (signal?.aborted) break;
-      throw err;
+      rethrowLlmTimeout(err);
     }
     if (!response.ok && response.status === 400 && chatMessages.some((m) => Array.isArray(m.content))) {
       // Endpoint rejected image parts: strip them and retry once, text-only.
@@ -429,7 +459,7 @@ async function runOpenAiLoop(
         response = await postChat();
       } catch (err) {
         if (signal?.aborted) break;
-        throw err;
+        rethrowLlmTimeout(err);
       }
     }
 
@@ -599,14 +629,21 @@ async function runGeminiLoop(
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal?.aborted) break;
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        systemInstruction,
-        tools: [{ functionDeclarations: declarations }],
-      },
-    });
+    let response: GenerateContentResponse;
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          tools: [{ functionDeclarations: declarations }],
+          abortSignal: directorLlmSignal(signal),
+        },
+      });
+    } catch (err) {
+      if (signal?.aborted) break;
+      rethrowLlmTimeout(err);
+    }
 
     const candidateContent = response.candidates?.[0]?.content;
     const functionCalls = response.functionCalls ?? [];
