@@ -157,6 +157,20 @@ async function startServer() {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
+    // `: ping` comment frames every 15 s: proxies keep the stream warm, a half-open
+    // socket fails fast on a dead write, and clients notice silence without waiting
+    // for a turn event that may be minutes away. Parsers skip comment lines.
+    const heartbeat = setInterval(() => {
+      if (res.writableEnded) {
+        clearInterval(heartbeat);
+        return;
+      }
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 15_000);
     const send = (ev: DirectorTurnEvent) => {
       if (res.writableEnded) return;
       try {
@@ -172,6 +186,7 @@ async function startServer() {
       const message = err instanceof Error ? err.message : 'Art Director request failed.';
       send({ type: 'error', message });
     }
+    clearInterval(heartbeat);
     res.end();
   });
 
