@@ -292,10 +292,21 @@ export function CanvasWorkspace() {
                 assignAssetToPanel(activePage.id, pid, aid);
                 setSelectedPanelId(pid);
               }}
+              onDeletePanel={(pid) => {
+                updatePage(activePage.id, (p) => ({
+                  ...p,
+                  panels: p.panels.filter((pan) => pan.id !== pid),
+                }));
+                setSelectedPanelId(null);
+              }}
+              onDeleteText={(tid) => {
+                deleteTextElement(activePage.id, tid);
+                setSelectedTextId(null);
+              }}
             />
           </div>
           <p className="mt-4 text-xs text-[#7D8594]">
-            Drag panels or bubbles to arrange · Use corner handles to resize · Double-click text to edit inline
+            Drag panels or bubbles to arrange · Corner handles resize · Double-click text edits inline · Tab focuses an element, arrows nudge (Shift = 1%), Delete removes
           </p>
         </main>
 

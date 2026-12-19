@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { GeneratedAsset, PageData, PanelData, TextElement } from '../shared/types.ts';
 import { assetSrc } from '../store/studioApi.ts';
 import { StudioImage } from './StudioImage.tsx';
@@ -14,6 +14,8 @@ interface PageArtboardProps {
   onUpdatePanel?: (panelId: string, patch: Partial<PanelData>) => void;
   onUpdateText?: (textId: string, patch: Partial<TextElement>) => void;
   onDropAssetOnPanel?: (panelId: string, assetId: string) => void;
+  onDeletePanel?: (panelId: string) => void;
+  onDeleteText?: (textId: string) => void;
 }
 
 type DragState =
@@ -49,6 +51,8 @@ export function PageArtboard({
   onUpdatePanel,
   onUpdateText,
   onDropAssetOnPanel,
+  onDeletePanel,
+  onDeleteText,
 }: PageArtboardProps) {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -57,6 +61,30 @@ export function PageArtboard({
 
   const isSpread = page.mode === 'storybook';
 
+  // Pointer moves only coalesce into one React commit per animation frame; the
+  // exact clamped position is committed on pointerup, not the last frame's value.
+  const pendingDragRef = useRef<{
+    kind: DragState['kind'];
+    id: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+
+  const commitDrag = (exact: boolean) => {
+    dragRafRef.current = null;
+    const p = pendingDragRef.current;
+    if (!p) return;
+    pendingDragRef.current = null;
+    const q = (v: number) => Math.round(v * (exact ? 100 : 2)) / (exact ? 100 : 2);
+    if (p.kind === 'panel-move') onUpdatePanel?.(p.id, { x: q(p.x), y: q(p.y) });
+    else if (p.kind === 'panel-resize') onUpdatePanel?.(p.id, { width: q(p.w), height: q(p.h) });
+    else if (p.kind === 'text-move') onUpdateText?.(p.id, { x: q(p.x), y: q(p.y) });
+    else onUpdateText?.(p.id, { width: q(p.w), height: q(p.h) });
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragState || !boardRef.current) return;
     const rect = boardRef.current.getBoundingClientRect();
@@ -64,40 +92,95 @@ export function PageArtboard({
 
     const dxPct = ((e.clientX - dragState.startClientX) / rect.width) * 100;
     const dyPct = ((e.clientY - dragState.startClientY) / rect.height) * 100;
+    const { kind, id, origX, origY, origW, origH } = dragState;
 
-    if (dragState.kind === 'panel-move' && onUpdatePanel) {
-      const nextX = Math.max(0, Math.min(100 - dragState.origW, dragState.origX + dxPct));
-      const nextY = Math.max(0, Math.min(100 - dragState.origH, dragState.origY + dyPct));
-      onUpdatePanel(dragState.id, {
-        x: Math.round(nextX * 2) / 2,
-        y: Math.round(nextY * 2) / 2,
-      });
-    } else if (dragState.kind === 'panel-resize' && onUpdatePanel) {
-      const nextW = Math.max(12, Math.min(100 - dragState.origX, dragState.origW + dxPct));
-      const nextH = Math.max(12, Math.min(100 - dragState.origY, dragState.origH + dyPct));
-      onUpdatePanel(dragState.id, {
-        width: Math.round(nextW * 2) / 2,
-        height: Math.round(nextH * 2) / 2,
-      });
-    } else if (dragState.kind === 'text-move' && onUpdateText) {
-      const nextX = Math.max(0, Math.min(100 - dragState.origW, dragState.origX + dxPct));
-      const nextY = Math.max(0, Math.min(100 - dragState.origH, dragState.origY + dyPct));
-      onUpdateText(dragState.id, {
-        x: Math.round(nextX * 2) / 2,
-        y: Math.round(nextY * 2) / 2,
-      });
-    } else if (dragState.kind === 'text-resize' && onUpdateText) {
-      const nextW = Math.max(12, Math.min(100 - dragState.origX, dragState.origW + dxPct));
-      const nextH = Math.max(8, Math.min(100 - dragState.origY, dragState.origH + dyPct));
-      onUpdateText(dragState.id, {
-        width: Math.round(nextW * 2) / 2,
-        height: Math.round(nextH * 2) / 2,
-      });
+    if (kind === 'panel-move' || kind === 'text-move') {
+      pendingDragRef.current = {
+        kind,
+        id,
+        x: Math.max(0, Math.min(100 - origW, origX + dxPct)),
+        y: Math.max(0, Math.min(100 - origH, origY + dyPct)),
+        w: origW,
+        h: origH,
+      };
+    } else if (kind === 'panel-resize') {
+      pendingDragRef.current = {
+        kind,
+        id,
+        x: origX,
+        y: origY,
+        w: Math.max(12, Math.min(100 - origX, origW + dxPct)),
+        h: Math.max(12, Math.min(100 - origY, origH + dyPct)),
+      };
+    } else {
+      pendingDragRef.current = {
+        kind,
+        id,
+        x: origX,
+        y: origY,
+        w: Math.max(12, Math.min(100 - origX, origW + dxPct)),
+        h: Math.max(8, Math.min(100 - origY, origH + dyPct)),
+      };
+    }
+    if (dragRafRef.current == null) {
+      dragRafRef.current = requestAnimationFrame(() => commitDrag(false));
     }
   };
 
   const handlePointerUp = () => {
-    if (dragState) setDragState(null);
+    if (!dragState) return;
+    if (dragRafRef.current != null) cancelAnimationFrame(dragRafRef.current);
+    commitDrag(true);
+    setDragState(null);
+  };
+
+  useEffect(
+    () => () => {
+      if (dragRafRef.current != null) cancelAnimationFrame(dragRafRef.current);
+    },
+    [],
+  );
+
+  // Keyboard placement for focused panels/bubbles: arrows nudge by 0.25% of the
+  // board (Shift = 1%), Delete removes, Escape deselects. Inline textarea editing
+  // keeps its keys.
+  const handleElementKey = (
+    e: React.KeyboardEvent<HTMLDivElement>,
+    kind: 'panel' | 'text',
+    geom: { id: string; x: number; y: number; width: number; height: number },
+  ) => {
+    if (!interactive || e.target instanceof HTMLTextAreaElement) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      if (kind === 'panel') onDeletePanel?.(geom.id);
+      else onDeleteText?.(geom.id);
+      return;
+    }
+    if (e.key === 'Escape') {
+      onSelectPanel?.(null);
+      onSelectText?.(null);
+      e.currentTarget.blur();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (kind === 'panel') onSelectPanel?.(geom.id);
+      else onSelectText?.(geom.id);
+      return;
+    }
+    const step = e.shiftKey ? 1 : 0.25;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+    e.preventDefault();
+    const x = Math.round(Math.max(0, Math.min(100 - geom.width, geom.x + dx)) * 100) / 100;
+    const y = Math.round(Math.max(0, Math.min(100 - geom.height, geom.y + dy)) * 100) / 100;
+    if (kind === 'panel') onUpdatePanel?.(geom.id, { x, y });
+    else onUpdateText?.(geom.id, { x, y });
   };
 
   return (
@@ -141,6 +224,15 @@ export function PageArtboard({
           return (
             <div
               key={panel.id}
+              tabIndex={interactive ? 0 : -1}
+              role="button"
+              aria-label={`Panel ${panel.label}`}
+              onFocus={() => {
+                if (!interactive) return;
+                onSelectText?.(null);
+                onSelectPanel?.(panel.id);
+              }}
+              onKeyDown={(e) => handleElementKey(e, 'panel', panel)}
               onClick={(e) => {
                 if (!interactive) return;
                 e.stopPropagation();
@@ -295,6 +387,15 @@ export function PageArtboard({
         return (
           <div
             key={el.id}
+            tabIndex={interactive ? 0 : -1}
+            role="button"
+            aria-label={`${el.kind}: ${el.text.slice(0, 60)}`}
+            onFocus={() => {
+              if (!interactive) return;
+              onSelectPanel?.(null);
+              onSelectText?.(el.id);
+            }}
+            onKeyDown={(e) => handleElementKey(e, 'text', el)}
             onClick={(e) => {
               if (!interactive) return;
               e.stopPropagation();
