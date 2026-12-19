@@ -259,6 +259,10 @@ export class QueueManager {
         // /api/assets) can fetch the file later and it survives restarts.
         try {
           saveAssets([createdAsset]);
+          // File + DB row now exist: drop the base64 so the live-asset map and
+          // every /api/queue poll stay metadata-only. Vision, MCP results, and
+          // the UI all fall back to file/thumb URLs (see loadAssetVisionImage).
+          delete createdAsset.dataUrl;
         } catch (err) {
           console.error(`[queue] failed to persist ${assetId}:`, err);
         }

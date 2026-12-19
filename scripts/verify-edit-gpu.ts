@@ -12,7 +12,7 @@
 import 'dotenv/config';
 import sharp from 'sharp';
 import { executeMcpTool, type ToolExecutionContext } from '../src/server/mcpServer.ts';
-import { getAssetFile, saveAssets } from '../src/server/studioStore.ts';
+import { getAssetFile } from '../src/server/studioStore.ts';
 import { swarmuiClient } from '../src/server/swarmuiClient.ts';
 import {
   DEFAULT_WORKFLOW_PRESETS,
@@ -100,11 +100,10 @@ async function main(): Promise<void> {
     );
     check('seed generation completes', outcome.status === 'ok', outcome.summary);
     const asset = ctx.createdAssets[0];
-    if (!asset?.dataUrl) {
-      console.error('no seed asset; aborting');
+    if (!asset || !getAssetFile(asset.id)) {
+      console.error('no seed asset persisted by the queue; aborting');
       process.exit(1);
     }
-    saveAssets([asset]);
     seedId = asset.id;
     console.log(`  seed asset ${seedId} (${ctx.createdJobs[0]?.durationMs ?? 0} ms)`);
   } else {
@@ -139,11 +138,10 @@ async function main(): Promise<void> {
     );
   }
   const editAsset = editCtx.createdAssets[0];
-  if (!editAsset?.dataUrl) {
-    console.error('no edited asset; aborting');
+  if (!editAsset || !getAssetFile(editAsset.id)) {
+    console.error('no edited asset persisted by the queue; aborting');
     process.exit(1);
   }
-  saveAssets([editAsset]);
   check('edited asset tagged "edit"', editAsset.tags.includes('edit'), JSON.stringify(editAsset.tags));
   const editDims = await dimsOf(editAsset.id);
   if (editDims && seedDims) {
@@ -168,7 +166,7 @@ async function main(): Promise<void> {
     );
     check('two-reference composition edit completes', multiOutcome.status === 'ok', multiOutcome.summary);
     const multiAsset = multiCtx.createdAssets[0];
-    if (multiAsset?.dataUrl) saveAssets([multiAsset]);
+    check('multi-ref edit asset persisted by the queue', Boolean(multiAsset && getAssetFile(multiAsset.id)));
   }
 
   // 3. <segment> fix on the edited asset: creativity defaults to 0; output follows the source aspect at the active workflow's megapixel budget.
@@ -188,8 +186,7 @@ async function main(): Promise<void> {
     check('fix job persisted with initAssetId', fixJob.params.initAssetId === editAsset.id, `${fixJob.durationMs ?? 0} ms`);
   }
   const fixAsset = fixCtx.createdAssets[0];
-  if (fixAsset?.dataUrl) {
-    saveAssets([fixAsset]);
+  if (fixAsset) {
     const fixDims = await dimsOf(fixAsset.id);
     if (fixDims && editDims) {
       const aspectDelta = Math.abs(aspectOf(fixDims) - aspectOf(editDims)) / aspectOf(editDims);
@@ -224,8 +221,7 @@ async function main(): Promise<void> {
     );
   }
   const tweakAsset = tweakCtx.createdAssets[0];
-  if (tweakAsset?.dataUrl) {
-    saveAssets([tweakAsset]);
+  if (tweakAsset) {
     const tweakDims = await dimsOf(tweakAsset.id);
     if (tweakDims) {
       const areaMp = (tweakDims.width * tweakDims.height) / 1_000_000;
