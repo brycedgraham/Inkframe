@@ -42,3 +42,21 @@ await test('completion persists the asset file and strips base64 from live asset
   assert.ok(live);
   assert.equal(live.dataUrl, undefined, 'live asset map stays metadata-only after persistence');
 });
+
+await test('retry carries the requester title onto the retried asset', async () => {
+  const params: Partial<GenerationParams> = {
+    prompt: 'a clocktower over misty slate roofs',
+    provider: 'storyboard_draft',
+    seed: 11,
+  };
+  const first = await queueManager.enqueue(params, { triggeredBy: 'manual', title: 'Clocktower' }).completion;
+  assert.equal(first.asset?.title, 'Clocktower');
+
+  const retry = queueManager.retryJob(first.job.id);
+  assert.ok(retry, 'a completed job must be retryable');
+  assert.equal(retry.job.title, 'Clocktower', 'the retried job keeps the requester title');
+
+  const retried = await retry.completion;
+  assert.equal(retried.job.status, 'completed');
+  assert.equal(retried.asset?.title, 'Clocktower', 'retry must not fall back to a prompt-derived name');
+});

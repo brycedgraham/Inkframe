@@ -148,6 +148,7 @@ export class QueueManager {
       triggeredBy: options.triggeredBy,
       targetPageId: options.targetPageId,
       targetPanelId: options.targetPanelId,
+      title: options.title,
     };
 
     this.jobs.unshift(job);
@@ -156,20 +157,14 @@ export class QueueManager {
     }
 
     const completion = new Promise<{ job: GenerationJob; asset?: GeneratedAsset }>((resolve) => {
-      this.waiters.set(job.id, { resolve, title: options.title });
+      this.waiters.set(job.id, resolve);
     });
 
     void this.processNext();
     return { job, completion };
   }
 
-  private waiters = new Map<
-    string,
-    {
-      resolve: (value: { job: GenerationJob; asset?: GeneratedAsset }) => void;
-      title?: string;
-    }
-  >();
+  private waiters = new Map<string, (value: { job: GenerationJob; asset?: GeneratedAsset }) => void>();
 
   public cancelJob(id: string): GenerationJob | null {
     const job = this.jobs.find((j) => j.id === id);
@@ -183,7 +178,7 @@ export class QueueManager {
     const waiter = this.waiters.get(job.id);
     if (waiter) {
       this.waiters.delete(job.id);
-      waiter.resolve({ job });
+      waiter({ job });
     }
     return job;
   }
@@ -206,6 +201,7 @@ export class QueueManager {
       provider: prev.provider,
       targetPageId: prev.targetPageId,
       targetPanelId: prev.targetPanelId,
+      title: prev.title,
     });
   }
 
@@ -228,9 +224,8 @@ export class QueueManager {
       if ((next.status as string) !== 'cancelled') {
         next.params = { ...next.params, seed: result.seedUsed };
         const assetId = `asset-${crypto.randomUUID().slice(0, 8)}`;
-        const waiterMeta = this.waiters.get(next.id);
         const rawTitle =
-          waiterMeta?.title ||
+          next.title ||
           next.params.prompt
             .split(/[,.]/)[0]
             .trim()
@@ -283,7 +278,7 @@ export class QueueManager {
       const waiter = this.waiters.get(next.id);
       if (waiter) {
         this.waiters.delete(next.id);
-        waiter.resolve({ job: next, asset: createdAsset });
+        waiter({ job: next, asset: createdAsset });
       }
       this.running = false;
       void this.processNext();

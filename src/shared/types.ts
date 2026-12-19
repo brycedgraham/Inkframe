@@ -55,6 +55,8 @@ export interface GenerationJob {
   triggeredBy: 'director' | 'manual' | 'mcp' | 'retry';
   targetPageId?: string;
   targetPanelId?: string;
+  /** Requester-supplied name, kept so a retry titles the new asset the same. */
+  title?: string;
 }
 
 export interface GeneratedAsset {

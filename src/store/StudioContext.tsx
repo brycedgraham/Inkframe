@@ -40,6 +40,7 @@ import type {
   WorkspaceMutation,
   WorkspaceSnapshot,
 } from '../shared/types.ts';
+import { shortId } from '../utils/id.ts';
 import {
   assetFileUrl,
   deleteAssetRemote,
@@ -56,18 +57,6 @@ import {
   type ProjectSummary,
 } from './studioApi.ts';
 import { loadPersistedState } from './studioDb.ts';
-
-// crypto.randomUUID is only defined in secure contexts (HTTPS/localhost);
-// getRandomValues works everywhere, including plain-HTTP dev deployments.
-const shortId = (): string => {
-  const bytes = new Uint8Array(4);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) bytes[i] = (Math.random() * 256) | 0;
-  }
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-};
 
 export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp' | 'simple';
 
@@ -819,7 +808,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         ),
       );
       const assistantMsg: DirectorMessage = {
-        id: `msg-${Date.now()}-ai`,
+        id: `msg-${Date.now()}-ai-${shortId()}`,
         role: 'assistant',
         content: result.reply || 'Workspace updated.',
         toolCalls: result.toolCalls ?? [],
@@ -915,7 +904,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if ((!trimmed && !attachments?.length) || isDirectorThinking) return;
 
       const userMsg: DirectorMessage = {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${shortId()}`,
         role: 'user',
         content: trimmed,
         attachmentAssetIds: attachments?.length ? attachments.map((a) => a.id) : undefined,
@@ -1072,7 +1061,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const addPage = useCallback(
     (mode: PageMode, templateId?: string) => {
       const nextNum = project.pages.length + 1;
-      const id = `page-${Date.now().toString(36)}`;
+      const id = `page-${Date.now().toString(36)}-${shortId()}`;
       const title = mode === 'comic' ? `Page ${nextNum} — Comic Grid` : `Page ${nextNum} — Storybook Spread`;
       const page = createPageFromTemplate(id, nextNum, title, mode, templateId);
       setProject((prev) => ({
