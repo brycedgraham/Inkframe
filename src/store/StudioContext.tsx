@@ -341,7 +341,16 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       const existingIds = new Set(prev.map((a) => a.id));
       const fresh = incoming
         .filter((a) => !existingIds.has(a.id))
-        .map((a) => (a.projectId == null ? { ...a, projectId: project.id } : a));
+        .map(({ dataUrl: _persistedOnServer, ...a }) =>
+          a.projectId == null ? { ...a, projectId: project.id } : a,
+        );
+      if (fresh.length) {
+        // Server-delivered assets are already persisted; seed the sync ledger so
+        // the row-diff effect never POSTs them back, and keep their base64 (if an
+        // older server still sends it) out of browser state. StrictMode double
+        // invocation is safe: each run re-seeds with the objects it returns.
+        for (const a of fresh) syncedAssetsRef.current.set(a.id, a);
+      }
       return fresh.length ? [...fresh, ...prev] : prev;
     });
   }, [project.id]);
