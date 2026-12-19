@@ -215,8 +215,8 @@ export class SwarmUIClient {
       {},
       8000,
     );
-    if (!data.session_id) {
-      throw new Error(data.error || 'SwarmUI GetNewSession did not return a session_id.');
+    if (!data?.session_id) {
+      throw new Error(data?.error || 'SwarmUI GetNewSession did not return a session_id.');
     }
     this.sessionId = data.session_id;
     this.version = data.version;
@@ -295,7 +295,7 @@ export class SwarmUIClient {
         images: false,
       });
 
-      if (data.error) {
+      if (data?.error) {
         throw new Error(data.error);
       }
 
@@ -487,7 +487,7 @@ export class SwarmUIClient {
       signal,
     );
 
-    if (data.error) {
+    if (data?.error) {
       throw new Error(`SwarmUI generation error: ${data.error}`);
     }
 
