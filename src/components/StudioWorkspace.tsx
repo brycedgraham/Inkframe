@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -23,8 +23,12 @@ import { useStudio } from '../store/StudioContext.tsx';
 import { assetSrc, assetThumbSrc } from '../store/studioApi.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import { PageArtboard } from './PageArtboard.tsx';
-import { AgentActivityFeed } from './AgentActivityFeed.tsx';
+import { AgentActivityFeed as AgentActivityFeedBase } from './AgentActivityFeed.tsx';
 import { StudioImage } from './StudioImage.tsx';
+
+// The workspace reads the merged facade; memo keeps its re-renders from
+// cascading into the activity feed unless events actually change.
+const AgentActivityFeed = memo(AgentActivityFeedBase);
 
 const STARTER_DIRECTIONS = [
   'Use the active Krea2 workflow to storyboard Page 3 as a 2×2 comic grid of a rooftop lantern chase, generate the panels, and letter the dialogue.',

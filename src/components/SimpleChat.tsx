@@ -3,7 +3,13 @@ import { ChevronDown, ImagePlus, Loader2, Send, Settings2, Square, Trash2, X } f
 import { AgentActivityFeed } from './AgentActivityFeed.tsx';
 import { StudioImage } from './StudioImage.tsx';
 import { assetFileUrl, assetThumbUrl } from '../store/studioApi.ts';
-import { useStudio } from '../store/StudioContext.tsx';
+import {
+  useDirectorStudio,
+  useProjectStudio,
+  useQueueStudio,
+  useSharedStudio,
+  useWorkflowStudio,
+} from '../store/StudioContext.tsx';
 import type {
   DirectorMessage,
   DirectorTurnEvent,
@@ -73,27 +79,25 @@ function loadMessages(key: string): DirectorMessage[] {
 }
 
 export function SimpleChat() {
+  const { project } = useProjectStudio();
+  const { assetsById, assets, persistUploads } = useQueueStudio();
   const {
-    assetsById,
-    assets,
-    project,
-    workflows,
-    activeWorkflow,
-    activeSubflow,
-    resolvedWorkflow,
-    selectWorkflow,
     verboseDirector,
     setVerboseDirector,
     directorContextMessages,
     setDirectorContextMessages,
     preferredLlm,
-    preferredImageProvider,
-    persistUploads,
-    showToast,
-    applyExternalMutations,
     interruptDirector,
-    hydrated,
-  } = useStudio();
+  } = useDirectorStudio();
+  const {
+    workflows,
+    activeWorkflow,
+    activeSubflow,
+    resolvedWorkflow,
+    selectWorkflow,
+    preferredImageProvider,
+  } = useWorkflowStudio();
+  const { showToast, applyExternalMutations, hydrated } = useSharedStudio();
   const [messages, setMessages] = useState<DirectorMessage[]>(() => loadMessages(storageKey(project.id)));
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);

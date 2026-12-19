@@ -1,11 +1,19 @@
-import React from 'react';
-import { CanvasWorkspace } from './components/CanvasWorkspace.tsx';
-import { McpBridgeView } from './components/McpBridgeView.tsx';
-import { QueueAssetsDashboard } from './components/QueueAssetsDashboard.tsx';
-import { SimpleChat } from './components/SimpleChat.tsx';
+import React, { memo } from 'react';
+import { CanvasWorkspace as CanvasWorkspaceBase } from './components/CanvasWorkspace.tsx';
+import { McpBridgeView as McpBridgeViewBase } from './components/McpBridgeView.tsx';
+import { QueueAssetsDashboard as QueueAssetsDashboardBase } from './components/QueueAssetsDashboard.tsx';
+import { SimpleChat as SimpleChatBase } from './components/SimpleChat.tsx';
 import { StudioWorkspace } from './components/StudioWorkspace.tsx';
-import { TopBar } from './components/TopBar.tsx';
+import { TopBar as TopBarBase } from './components/TopBar.tsx';
 import { StudioProvider, useStudio } from './store/StudioContext.tsx';
+
+// The shell reads the merged facade and re-renders on any domain change; memo
+// keeps that from cascading into screens, which subscribe to their own domains.
+const TopBar = memo(TopBarBase);
+const CanvasWorkspace = memo(CanvasWorkspaceBase);
+const QueueAssetsDashboard = memo(QueueAssetsDashboardBase);
+const McpBridgeView = memo(McpBridgeViewBase);
+const SimpleChat = memo(SimpleChatBase);
 
 function EmptyProjectNote() {
   return (

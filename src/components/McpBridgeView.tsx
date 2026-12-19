@@ -8,7 +8,7 @@ import {
   Search,
   Terminal,
 } from 'lucide-react';
-import { useStudio } from '../store/StudioContext.tsx';
+import { useSharedStudio, useWorkflowStudio } from '../store/StudioContext.tsx';
 
 interface PythonBridgeFile {
   filename: string;
@@ -109,16 +109,8 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
 };
 
 export function McpBridgeView() {
-  const {
-    providerStatus,
-    catalog,
-    mcpTools,
-    mcpLogs,
-    preferredImageProvider,
-    applyExternalMutations,
-    refreshServerState,
-    showToast,
-  } = useStudio();
+  const { providerStatus, catalog, mcpTools, mcpLogs, preferredImageProvider } = useWorkflowStudio();
+  const { applyExternalMutations, refreshServerState, showToast } = useSharedStudio();
 
   const [catalogSearch, setCatalogSearch] = useState('');
   const [selectedTool, setSelectedTool] = useState('swarm_list_loras');

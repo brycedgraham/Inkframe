@@ -13,7 +13,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useStudio, type NavTab } from '../store/StudioContext.tsx';
+import {
+  useProjectStudio,
+  useQueueStudio,
+  useSharedStudio,
+  type NavTab,
+} from '../store/StudioContext.tsx';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -25,23 +30,21 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
 ];
 
 export function TopBar() {
+  const { activeTab, setActiveTab, showToast } = useSharedStudio();
   const {
-    activeTab,
-    setActiveTab,
     project,
     activePage,
-    assetsById,
     exportProjectJson,
     importProjectJson,
     resetDemoProject,
     startBlankProject,
-    showToast,
     savedProjects,
     refreshProjects,
     saveCurrentProject,
     loadSavedProject,
     deleteSavedProject,
-  } = useStudio();
+  } = useProjectStudio();
+  const { assetsById } = useQueueStudio();
   const [exportOpen, setExportOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);

@@ -3,7 +3,7 @@ import { Check, GitBranch, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { resolveWorkflowConfig } from '../shared/workflows.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import type { WorkflowPreset } from '../shared/types.ts';
-import { useStudio } from '../store/StudioContext.tsx';
+import { useWorkflowStudio } from '../store/StudioContext.tsx';
 
 export function WorkflowPresetManager() {
   const {
@@ -22,7 +22,7 @@ export function WorkflowPresetManager() {
     updateSubflowLoraStrength,
     removeLoraFromSubflow,
     resetDefaultWorkflows,
-  } = useStudio();
+  } = useWorkflowStudio();
 
   const [selectedWfId, setSelectedWfId] = useState<string>(activeWorkflowId);
   const [creatingWf, setCreatingWf] = useState(false);

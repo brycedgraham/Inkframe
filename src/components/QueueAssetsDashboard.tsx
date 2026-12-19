@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GitBranch,
   Plus,
@@ -14,19 +14,36 @@ import {
 } from 'lucide-react';
 import type { GeneratedAsset, ImageProviderId, LoraSpec } from '../shared/types.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
-import { useStudio } from '../store/StudioContext.tsx';
+import {
+  useDirectorStudio,
+  useProjectStudio,
+  useQueueStudio,
+  useSharedStudio,
+  useWorkflowStudio,
+} from '../store/StudioContext.tsx';
 import { assetThumbSrc } from '../store/studioApi.ts';
 import { AssetViewer } from './AssetViewer.tsx';
 import { StudioImage } from './StudioImage.tsx';
-import { WorkflowPresetManager } from './WorkflowPresetManager.tsx';
+import { WorkflowPresetManager as WorkflowPresetManagerBase } from './WorkflowPresetManager.tsx';
+
+const WorkflowPresetManager = memo(WorkflowPresetManagerBase);
 
 type AssetFilter = 'all' | 'placed' | 'unplaced' | 'favorites';
 
 export function QueueAssetsDashboard() {
+  const { project, assignAssetToPanel } = useProjectStudio();
   const {
-    project,
     assets,
     jobs,
+    enqueueManualGeneration,
+    cancelJob,
+    cancelAllJobs,
+    retryJob,
+    toggleFavoriteAsset,
+    deleteAsset,
+    uploadLocalAsset,
+  } = useQueueStudio();
+  const {
     catalog,
     workflows,
     activeWorkflow,
@@ -35,18 +52,9 @@ export function QueueAssetsDashboard() {
     selectWorkflow,
     addLoraToSubflow,
     preferredImageProvider,
-    enqueueManualGeneration,
-    cancelJob,
-    cancelAllJobs,
-    retryJob,
-    toggleFavoriteAsset,
-    deleteAsset,
-    assignAssetToPanel,
-    iterateAssetInDirector,
-    uploadLocalAsset,
-    refreshServerState,
-    showToast,
-  } = useStudio();
+  } = useWorkflowStudio();
+  const { iterateAssetInDirector } = useDirectorStudio();
+  const { refreshServerState, showToast } = useSharedStudio();
 
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');

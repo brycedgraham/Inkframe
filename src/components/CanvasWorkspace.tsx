@@ -12,7 +12,12 @@ import {
 } from 'lucide-react';
 import { LAYOUT_TEMPLATES } from '../shared/templates.ts';
 import type { TailDirection, TextElement, TextElementKind } from '../shared/types.ts';
-import { useStudio } from '../store/StudioContext.tsx';
+import {
+  useDirectorStudio,
+  useProjectStudio,
+  useQueueStudio,
+  useSharedStudio,
+} from '../store/StudioContext.tsx';
 import { assetSrc } from '../store/studioApi.ts';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 import { PageArtboard } from './PageArtboard.tsx';
@@ -23,8 +28,6 @@ export function CanvasWorkspace() {
     project,
     activePage,
     setActivePageId,
-    assets,
-    assetsById,
     addPage,
     deletePage,
     updatePage,
@@ -34,10 +37,10 @@ export function CanvasWorkspace() {
     addTextElement,
     updateTextElement,
     deleteTextElement,
-    iteratePanelInDirector,
-    uploadLocalAsset,
-    showToast,
-  } = useStudio();
+  } = useProjectStudio();
+  const { assets, assetsById, uploadLocalAsset } = useQueueStudio();
+  const { iteratePanelInDirector } = useDirectorStudio();
+  const { showToast } = useSharedStudio();
 
   const [selectedPanelId, setSelectedPanelId] = useState<string | null>(
     activePage.panels[0]?.id ?? null,

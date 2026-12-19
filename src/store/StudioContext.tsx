@@ -1,4 +1,13 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Context,
+} from 'react';
 import {
   EMPTY_PROJECT,
   STARTER_ASSETS,
@@ -172,7 +181,114 @@ interface StudioContextValue {
   deleteSavedProject: (id: string) => Promise<void>;
 }
 
-const StudioContext = createContext<StudioContextValue | null>(null);
+// One provider, five contexts: a subscriber only re-renders when its own
+// domain's value changes. Shared holds the cross-cutting stable callbacks plus
+// tab/toast, which change rarely and gate mounting anyway (tab screens mount
+// per tab). useStudio() stays as a facade for kitchen-sink components.
+type ProjectCtxValue = Pick<
+  StudioContextValue,
+  | 'project'
+  | 'activePageId'
+  | 'activePage'
+  | 'setActivePageId'
+  | 'updateProjectMeta'
+  | 'addPage'
+  | 'deletePage'
+  | 'updatePage'
+  | 'applyPageTemplate'
+  | 'assignAssetToPanel'
+  | 'updatePanel'
+  | 'addTextElement'
+  | 'updateTextElement'
+  | 'deleteTextElement'
+  | 'exportProjectJson'
+  | 'importProjectJson'
+  | 'resetDemoProject'
+  | 'startBlankProject'
+  | 'savedProjects'
+  | 'refreshProjects'
+  | 'saveCurrentProject'
+  | 'loadSavedProject'
+  | 'deleteSavedProject'
+>;
+type DirectorCtxValue = Pick<
+  StudioContextValue,
+  | 'messages'
+  | 'isDirectorThinking'
+  | 'directorError'
+  | 'directorDraftInput'
+  | 'setDirectorDraftInput'
+  | 'verboseDirector'
+  | 'setVerboseDirector'
+  | 'directorContextMessages'
+  | 'setDirectorContextMessages'
+  | 'liveEvents'
+  | 'preferredLlm'
+  | 'setPreferredLlm'
+  | 'orphanTurn'
+  | 'rejoinDirectorTurn'
+  | 'rejoining'
+  | 'iteratePanelInDirector'
+  | 'iterateAssetInDirector'
+  | 'sendDirectorMessage'
+  | 'interruptDirector'
+>;
+type QueueCtxValue = Pick<
+  StudioContextValue,
+  | 'assets'
+  | 'assetsById'
+  | 'jobs'
+  | 'enqueueManualGeneration'
+  | 'cancelJob'
+  | 'cancelAllJobs'
+  | 'retryJob'
+  | 'toggleFavoriteAsset'
+  | 'deleteAsset'
+  | 'uploadLocalAsset'
+  | 'persistUploads'
+>;
+type WorkflowCtxValue = Pick<
+  StudioContextValue,
+  | 'preferredImageProvider'
+  | 'setPreferredImageProvider'
+  | 'providerStatus'
+  | 'catalog'
+  | 'mcpTools'
+  | 'mcpLogs'
+  | 'workflows'
+  | 'activeWorkflowId'
+  | 'activeSubflowId'
+  | 'activeWorkflow'
+  | 'activeSubflow'
+  | 'resolvedWorkflow'
+  | 'selectWorkflow'
+  | 'addWorkflow'
+  | 'updateWorkflow'
+  | 'deleteWorkflow'
+  | 'addSubflow'
+  | 'updateSubflow'
+  | 'deleteSubflow'
+  | 'addLoraToSubflow'
+  | 'updateSubflowLoraStrength'
+  | 'removeLoraFromSubflow'
+  | 'resetDefaultWorkflows'
+>;
+type SharedCtxValue = Pick<
+  StudioContextValue,
+  | 'activeTab'
+  | 'setActiveTab'
+  | 'toastMessage'
+  | 'showToast'
+  | 'hydrated'
+  | 'applyExternalMutations'
+  | 'refreshServerState'
+>;
+
+const ProjectContext = createContext<ProjectCtxValue | null>(null);
+const DirectorContext = createContext<DirectorCtxValue | null>(null);
+const QueueContext = createContext<QueueCtxValue | null>(null);
+const WorkflowContext = createContext<WorkflowCtxValue | null>(null);
+const SharedContext = createContext<SharedCtxValue | null>(null);
 
 export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
@@ -1511,97 +1627,229 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   );
   const visibleAssets = useMemo(() => visibleForProject(assets, project.id), [assets, project.id]);
 
-  const value: StudioContextValue = {
-    activeTab,
-    setActiveTab,
-    project,
-    activePageId,
-    activePage,
-    setActivePageId,
-    assets: visibleAssets,
-    assetsById,
-    jobs,
-    messages: visibleMessages,
-    isDirectorThinking,
-    directorError,
-    orphanTurn,
-    hydrated,
-    rejoinDirectorTurn,
-    rejoining,
-    directorDraftInput,
-    setDirectorDraftInput,
-    verboseDirector,
-    setVerboseDirector,
-    directorContextMessages,
-    setDirectorContextMessages,
-    liveEvents,
-    preferredLlm,
-    setPreferredLlm,
-    preferredImageProvider,
-    setPreferredImageProvider,
-    providerStatus,
-    catalog,
-    mcpTools,
-    mcpLogs,
-    workflows,
-    activeWorkflowId: activeWorkflow.id,
-    activeSubflowId: activeSubflow?.id ?? null,
-    activeWorkflow,
-    activeSubflow,
-    resolvedWorkflow,
-    toastMessage,
-    showToast,
-    selectWorkflow,
-    addWorkflow,
-    updateWorkflow,
-    deleteWorkflow,
-    addSubflow,
-    updateSubflow,
-    deleteSubflow,
-    addLoraToSubflow,
-    updateSubflowLoraStrength,
-    removeLoraFromSubflow,
-    resetDefaultWorkflows,
-    sendDirectorMessage,
-    iteratePanelInDirector,
-    iterateAssetInDirector,
-    updateProjectMeta,
-    addPage,
-    deletePage,
-    updatePage,
-    applyPageTemplate,
-    assignAssetToPanel,
-    updatePanel,
-    addTextElement,
-    updateTextElement,
-    deleteTextElement,
-    enqueueManualGeneration,
-    cancelJob,
-    cancelAllJobs,
-    retryJob,
-    interruptDirector,
-    toggleFavoriteAsset,
-    deleteAsset,
-    uploadLocalAsset,
-    persistUploads,
-    applyExternalMutations,
-    exportProjectJson,
-    importProjectJson,
-    resetDemoProject,
-    startBlankProject,
-    refreshServerState,
-    savedProjects,
-    refreshProjects,
-    saveCurrentProject,
-    loadSavedProject,
-    deleteSavedProject,
-  };
+  const sharedValue = useMemo<SharedCtxValue>(
+    () => ({
+      activeTab,
+      setActiveTab,
+      toastMessage,
+      showToast,
+      hydrated,
+      applyExternalMutations,
+      refreshServerState,
+    }),
+    [activeTab, setActiveTab, toastMessage, showToast, hydrated, applyExternalMutations, refreshServerState],
+  );
 
-  return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
+  const projectValue = useMemo<ProjectCtxValue>(
+    () => ({
+      project,
+      activePageId,
+      activePage,
+      setActivePageId,
+      updateProjectMeta,
+      addPage,
+      deletePage,
+      updatePage,
+      applyPageTemplate,
+      assignAssetToPanel,
+      updatePanel,
+      addTextElement,
+      updateTextElement,
+      deleteTextElement,
+      exportProjectJson,
+      importProjectJson,
+      resetDemoProject,
+      startBlankProject,
+      savedProjects,
+      refreshProjects,
+      saveCurrentProject,
+      loadSavedProject,
+      deleteSavedProject,
+    }),
+    [
+      project,
+      activePageId,
+      activePage,
+      setActivePageId,
+      updateProjectMeta,
+      addPage,
+      deletePage,
+      updatePage,
+      applyPageTemplate,
+      assignAssetToPanel,
+      updatePanel,
+      addTextElement,
+      updateTextElement,
+      deleteTextElement,
+      exportProjectJson,
+      importProjectJson,
+      resetDemoProject,
+      startBlankProject,
+      savedProjects,
+      refreshProjects,
+      saveCurrentProject,
+      loadSavedProject,
+      deleteSavedProject,
+    ],
+  );
+
+  const directorValue = useMemo<DirectorCtxValue>(
+    () => ({
+      messages: visibleMessages,
+      isDirectorThinking,
+      directorError,
+      directorDraftInput,
+      setDirectorDraftInput,
+      verboseDirector,
+      setVerboseDirector,
+      directorContextMessages,
+      setDirectorContextMessages,
+      liveEvents,
+      preferredLlm,
+      setPreferredLlm,
+      orphanTurn,
+      rejoinDirectorTurn,
+      rejoining,
+      iteratePanelInDirector,
+      iterateAssetInDirector,
+      sendDirectorMessage,
+      interruptDirector,
+    }),
+    [
+      visibleMessages,
+      isDirectorThinking,
+      directorError,
+      directorDraftInput,
+      setDirectorDraftInput,
+      verboseDirector,
+      setVerboseDirector,
+      directorContextMessages,
+      setDirectorContextMessages,
+      liveEvents,
+      preferredLlm,
+      setPreferredLlm,
+      orphanTurn,
+      rejoinDirectorTurn,
+      rejoining,
+      iteratePanelInDirector,
+      iterateAssetInDirector,
+      sendDirectorMessage,
+      interruptDirector,
+    ],
+  );
+
+  const queueValue = useMemo<QueueCtxValue>(
+    () => ({
+      assets: visibleAssets,
+      assetsById,
+      jobs,
+      enqueueManualGeneration,
+      cancelJob,
+      cancelAllJobs,
+      retryJob,
+      toggleFavoriteAsset,
+      deleteAsset,
+      uploadLocalAsset,
+      persistUploads,
+    }),
+    [
+      visibleAssets,
+      assetsById,
+      jobs,
+      enqueueManualGeneration,
+      cancelJob,
+      cancelAllJobs,
+      retryJob,
+      toggleFavoriteAsset,
+      deleteAsset,
+      uploadLocalAsset,
+      persistUploads,
+    ],
+  );
+
+  const workflowValue = useMemo<WorkflowCtxValue>(
+    () => ({
+      preferredImageProvider,
+      setPreferredImageProvider,
+      providerStatus,
+      catalog,
+      mcpTools,
+      mcpLogs,
+      workflows,
+      activeWorkflowId: activeWorkflow.id,
+      activeSubflowId: activeSubflow?.id ?? null,
+      activeWorkflow,
+      activeSubflow,
+      resolvedWorkflow,
+      selectWorkflow,
+      addWorkflow,
+      updateWorkflow,
+      deleteWorkflow,
+      addSubflow,
+      updateSubflow,
+      deleteSubflow,
+      addLoraToSubflow,
+      updateSubflowLoraStrength,
+      removeLoraFromSubflow,
+      resetDefaultWorkflows,
+    }),
+    [
+      preferredImageProvider,
+      setPreferredImageProvider,
+      providerStatus,
+      catalog,
+      mcpTools,
+      mcpLogs,
+      workflows,
+      activeWorkflow,
+      activeSubflow,
+      resolvedWorkflow,
+      selectWorkflow,
+      addWorkflow,
+      updateWorkflow,
+      deleteWorkflow,
+      addSubflow,
+      updateSubflow,
+      deleteSubflow,
+      addLoraToSubflow,
+      updateSubflowLoraStrength,
+      removeLoraFromSubflow,
+      resetDefaultWorkflows,
+    ],
+  );
+
+  return (
+    <SharedContext.Provider value={sharedValue}>
+      <ProjectContext.Provider value={projectValue}>
+        <DirectorContext.Provider value={directorValue}>
+          <QueueContext.Provider value={queueValue}>
+            <WorkflowContext.Provider value={workflowValue}>{children}</WorkflowContext.Provider>
+          </QueueContext.Provider>
+        </DirectorContext.Provider>
+      </ProjectContext.Provider>
+    </SharedContext.Provider>
+  );
 }
 
+function useRequired<T>(token: Context<T | null>, hookName: string): T {
+  const value = useContext(token);
+  if (!value) throw new Error(`${hookName} must be used inside StudioProvider.`);
+  return value;
+}
+
+export const useSharedStudio = () => useRequired(SharedContext, 'useSharedStudio');
+export const useProjectStudio = () => useRequired(ProjectContext, 'useProjectStudio');
+export const useDirectorStudio = () => useRequired(DirectorContext, 'useDirectorStudio');
+export const useQueueStudio = () => useRequired(QueueContext, 'useQueueStudio');
+export const useWorkflowStudio = () => useRequired(WorkflowContext, 'useWorkflowStudio');
+
+/** Facade over all domains for components that genuinely read everything. */
 export function useStudio(): StudioContextValue {
-  const ctx = useContext(StudioContext);
-  if (!ctx) throw new Error('useStudio must be used inside StudioProvider.');
-  return ctx;
+  return {
+    ...useSharedStudio(),
+    ...useProjectStudio(),
+    ...useDirectorStudio(),
+    ...useQueueStudio(),
+    ...useWorkflowStudio(),
+  };
 }
