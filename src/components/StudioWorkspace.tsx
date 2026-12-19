@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -6,25 +6,28 @@ import {
   ChevronUp,
   Cpu,
   GitBranch,
-  ImagePlus,
   Layers,
-  Loader2,
   Plus,
   RotateCcw,
-  Send,
   SlidersHorizontal,
-  Square,
   Wrench,
-  X,
 } from 'lucide-react';
 import { DEFAULT_SYSTEM_PROMPT_CLIENT } from '../data/starterProject.ts';
 import type { GeneratedAsset, ImageProviderId, LlmProviderId } from '../shared/types.ts';
 import { useStudio } from '../store/StudioContext.tsx';
-import { assetSrc, assetThumbSrc } from '../store/studioApi.ts';
+import { assetSrc } from '../store/studioApi.ts';
 import { CatalogSelect } from './CatalogSelect.tsx';
 import { PageArtboard } from './PageArtboard.tsx';
 import { AgentActivityFeed as AgentActivityFeedBase } from './AgentActivityFeed.tsx';
 import { StudioImage } from './StudioImage.tsx';
+import {
+  AgentTuningControls,
+  Composer,
+  DirectorBusy,
+  ErrorBanner,
+  TelemetryBar,
+  WorkflowSelects,
+} from './ChatShared.tsx';
 
 // The workspace reads the merged facade; memo keeps its re-renders from
 // cascading into the activity feed unless events actually change.
@@ -52,29 +55,20 @@ export function StudioWorkspace() {
     directorDraftInput,
     setDirectorDraftInput,
     verboseDirector,
-    setVerboseDirector,
-    directorContextMessages,
-    setDirectorContextMessages,
     liveEvents,
     sendDirectorMessage,
-    interruptDirector,
     preferredLlm,
     setPreferredLlm,
     preferredImageProvider,
     setPreferredImageProvider,
     providerStatus,
     catalog,
-    workflows,
     activeWorkflow,
     activeSubflow,
-    resolvedWorkflow,
-    selectWorkflow,
     addLoraToSubflow,
-    removeLoraFromSubflow,
     updateProjectMeta,
     setActiveTab,
     iteratePanelInDirector,
-    persistUploads,
     showToast,
   } = useStudio();
 
@@ -85,30 +79,14 @@ export function StudioWorkspace() {
   const [expandedToolsMsgId, setExpandedToolsMsgId] = useState<string | null>(null);
   const [topCollapsed, setTopCollapsed] = useState(false);
   const [bottomCollapsed, setBottomCollapsed] = useState(false);
-  const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
-  const attachInputRef = useRef<HTMLInputElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isDirectorThinking, liveEvents.length]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if ((!directorDraftInput.trim() && !pendingAttachments.length) || isDirectorThinking) return;
-    void sendDirectorMessage(directorDraftInput, pendingAttachments);
-    setPendingAttachments([]);
-  };
-
-  const handleAttachFiles = (files: File[]) => {
-    const cap = 4 - pendingAttachments.length;
-    if (cap <= 0) {
-      showToast('Up to 4 images per message.');
-      return;
-    }
-    const picked = files.slice(0, cap);
-    if (picked.length < files.length) showToast('Up to 4 images per message.');
-    void persistUploads(picked).then((made) => setPendingAttachments((prev) => [...prev, ...made]));
+  const handleSend = (text: string, attachments: GeneratedAsset[]) => {
+    void sendDirectorMessage(text, attachments);
   };
 
   const handleResetPrompt = () => {
@@ -218,41 +196,7 @@ export function StudioWorkspace() {
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 flex-wrap">
               <GitBranch className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />
-              <select
-                aria-label="Base diffusion workflow"
-                value={activeWorkflow.id}
-                onChange={(e) => selectWorkflow(e.target.value)}
-                className="bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs font-medium text-[#F3F4F6] outline-none"
-              >
-                {workflows.map((wf) => (
-                  <option key={wf.id} value={wf.id}>
-                    Base: {wf.name}
-                  </option>
-                ))}
-              </select>
-
-              <span aria-hidden="true" className="text-xs text-[#646B78]">
-                /
-              </span>
-
-              <select
-                aria-label="LoRA subflow"
-                value={activeSubflow?.id ?? '__base__'}
-                onChange={(e) =>
-                  selectWorkflow(
-                    activeWorkflow.id,
-                    e.target.value === '__base__' ? null : e.target.value,
-                  )
-                }
-                className="bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
-              >
-                <option value="__base__">Base Model Only (No LoRAs)</option>
-                {activeWorkflow.subflows.map((sf) => (
-                  <option key={sf.id} value={sf.id}>
-                    Subflow: {sf.name} ({sf.loras.length} LoRA{sf.loras.length === 1 ? '' : 's'})
-                  </option>
-                ))}
-              </select>
+              <WorkflowSelects />
 
               {activeSubflow && (
                 <button
@@ -276,47 +220,7 @@ export function StudioWorkspace() {
           </div>
 
           {/* Unboxed resolved workflow telemetry */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-[#949BA8]">
-            <span className="text-[#D1D5DB]">{resolvedWorkflow.model.split('/').pop()}</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {resolvedWorkflow.sampler} / {resolvedWorkflow.scheduler}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>CFG {resolvedWorkflow.cfgScale}</span>
-            <span aria-hidden="true">·</span>
-            <span>{resolvedWorkflow.steps} steps</span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {resolvedWorkflow.width}×{resolvedWorkflow.height}
-            </span>
-            {resolvedWorkflow.loras.length > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex flex-wrap items-center gap-2 text-[#E5A93B]">
-                  {resolvedWorkflow.loras.map((l) => (
-                    <span key={l.name} className="inline-flex items-center gap-1">
-                      <span>
-                        {l.name.split('/').pop()}:{l.strength.toFixed(2)}
-                      </span>
-                      {activeSubflow && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            removeLoraFromSubflow(activeWorkflow.id, activeSubflow.id, l.name)
-                          }
-                          aria-label={`Remove ${l.name} from subflow`}
-                          className="text-[#949BA8] hover:text-[#DC2626]"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                </span>
-              </>
-            )}
-          </div>
+          <TelemetryBar />
 
           {/* On-the-fly Subsequent LoRA Append Bar */}
           {quickLoraOpen && activeSubflow && (
@@ -592,28 +496,10 @@ export function StudioWorkspace() {
           })}
 
           {isDirectorThinking && (
-            <div className="flex items-center gap-3 px-4 py-3 rounded-lg bg-[#16181D] border border-[#262A33] text-xs text-[#949BA8]">
-              <Loader2 className="w-4 h-4 text-[#E5A93B] animate-spin shrink-0" />
-              <span className="flex-1">Art Director is planning panels and executing MCP tools…</span>
-              <button
-                type="button"
-                onClick={() => void interruptDirector()}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#FCA5A5] hover:bg-[#DC2626]/10 border border-[#DC2626]/40 rounded transition-colors shrink-0"
-              >
-                <Square className="w-3 h-3" />
-                Stop
-              </button>
-            </div>
+            <DirectorBusy label="Art Director is planning panels and executing MCP tools…" />
           )}
 
-          {directorError && (
-            <div
-              role="alert"
-              className="px-4 py-3 rounded-lg bg-[#DC2626]/10 border border-[#DC2626]/40 text-xs text-[#FCA5A5]"
-            >
-              {directorError}
-            </div>
-          )}
+          {directorError && <ErrorBanner message={directorError} />}
 
           {/* Quick direction starters when conversation is fresh */}
           {messages.length <= 2 && !isDirectorThinking && (
@@ -640,97 +526,18 @@ export function StudioWorkspace() {
         </div>
 
         {/* Prompt Composer */}
-        <form
-          onSubmit={handleSubmit}
-          className="shrink-0 p-4 border-t border-[#262A33] bg-[#16181D]"
-        >
-          {pendingAttachments.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-2">
-              {pendingAttachments.map((a) => (
-                <div
-                  key={a.id}
-                  className="relative w-16 h-16 rounded-md overflow-hidden border border-[#262A33] bg-[#0E0F12]"
-                >
-                  <StudioImage src={assetThumbSrc(a)} alt={a.title} className="w-full h-full object-cover" />
-                  <button
-                    type="button"
-                    onClick={() => setPendingAttachments((prev) => prev.filter((p) => p.id !== a.id))}
-                    className="absolute top-0.5 right-0.5 rounded bg-[#0E0F12]/80 p-0.5 text-[#949BA8] hover:text-[#F3F4F6]"
-                    aria-label={`Remove ${a.title}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="flex items-end gap-3 bg-[#0E0F12] border border-[#262A33] focus-within:border-[#E5A93B] rounded-lg p-2.5 transition-colors">
-            <textarea
-              rows={2}
-              value={directorDraftInput}
-              onChange={(e) => setDirectorDraftInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSubmit(e);
-                }
-              }}
-              placeholder="Direct a scene, ask to search SwarmUI LoRAs, tune CFG/steps, or lay out a new comic page…"
-              className="flex-1 bg-transparent text-sm text-[#F3F4F6] placeholder-[#6B7280] outline-none resize-none leading-relaxed"
-            />
-            <button
-              type="button"
-              onClick={() => attachInputRef.current?.click()}
-              disabled={isDirectorThinking || pendingAttachments.length >= 4}
-              className="p-2 rounded-md text-[#949BA8] hover:text-[#F3F4F6] hover:bg-[#1D2028] disabled:opacity-40 transition-colors shrink-0"
-              aria-label="Attach images to this message"
-              title="Attach images (PNG/JPEG/WebP, max 4 per message)"
-            >
-              <ImagePlus className="w-4 h-4" />
-            </button>
-            <input
-              ref={attachInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                const files = Array.from(e.target.files ?? []);
-                e.target.value = '';
-                if (files.length) handleAttachFiles(files);
-              }}
-            />
-            <button
-              type="submit"
-              disabled={isDirectorThinking || (!directorDraftInput.trim() && !pendingAttachments.length)}
-              className="px-4 py-2 text-xs font-semibold bg-[#E5A93B] hover:bg-[#F0B84E] disabled:opacity-40 text-[#0E0F12] rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Send className="w-3.5 h-3.5" />
-              Direct
-            </button>
-          </div>
-          <label className="mt-2 flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={verboseDirector}
-              onChange={(e) => setVerboseDirector(e.target.checked)}
-              className="accent-[#E5A93B]"
-            />
-            Verbose agent feed
-          </label>
-          <label className="mt-2 flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8]">
-            Context window
-            <input
-              type="number"
-              min={4}
-              max={200}
-              value={directorContextMessages}
-              onChange={(e) => setDirectorContextMessages(Number(e.target.value))}
-              className="w-16 bg-[#0E0F12] border border-[#262A33] rounded px-1.5 py-0.5 text-[#F3F4F6] font-mono tabular-nums"
-            />
-            msgs
-          </label>
-        </form>
+        <Composer
+          value={directorDraftInput}
+          onValueChange={setDirectorDraftInput}
+          onSubmit={handleSend}
+          busy={isDirectorThinking}
+          rows={2}
+          placeholder="Direct a scene, ask to search SwarmUI LoRAs, tune CFG/steps, or lay out a new comic page…"
+          submitText="Direct"
+        />
+        <div className="shrink-0 px-4 pb-3 bg-[#16181D]">
+          <AgentTuningControls className="" />
+        </div>
       </section>
 
       {/* Right Pane: Live Docked Page Preview & Quick Panel Iteration */}

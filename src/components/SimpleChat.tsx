@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ImagePlus, Loader2, Send, Settings2, Square, Trash2, X } from 'lucide-react';
+import { ChevronDown, Settings2 } from 'lucide-react';
 import { AgentActivityFeed } from './AgentActivityFeed.tsx';
 import { StudioImage } from './StudioImage.tsx';
+import {
+  AgentTuningControls,
+  Composer,
+  DirectorBusy,
+  ErrorBanner,
+  TelemetryBar,
+  WorkflowSelects,
+} from './ChatShared.tsx';
 import { assetFileUrl, assetThumbUrl } from '../store/studioApi.ts';
+import { streamDirectorTurn } from '../store/directorStream.ts';
+import { shortId } from '../utils/id.ts';
 import {
   useDirectorStudio,
   useProjectStudio,
@@ -80,24 +90,10 @@ function loadMessages(key: string): DirectorMessage[] {
 
 export function SimpleChat() {
   const { project } = useProjectStudio();
-  const { assetsById, assets, persistUploads } = useQueueStudio();
-  const {
-    verboseDirector,
-    setVerboseDirector,
-    directorContextMessages,
-    setDirectorContextMessages,
-    preferredLlm,
-    interruptDirector,
-  } = useDirectorStudio();
-  const {
-    workflows,
-    activeWorkflow,
-    activeSubflow,
-    resolvedWorkflow,
-    selectWorkflow,
-    preferredImageProvider,
-  } = useWorkflowStudio();
-  const { showToast, applyExternalMutations, hydrated } = useSharedStudio();
+  const { assetsById, assets } = useQueueStudio();
+  const { verboseDirector, preferredLlm } = useDirectorStudio();
+  const { workflows, activeWorkflow, activeSubflow, preferredImageProvider } = useWorkflowStudio();
+  const { applyExternalMutations, hydrated } = useSharedStudio();
   const [messages, setMessages] = useState<DirectorMessage[]>(() => loadMessages(storageKey(project.id)));
   const [input, setInput] = useState('');
   const [thinking, setThinking] = useState(false);
@@ -105,8 +101,9 @@ export function SimpleChat() {
   const [error, setError] = useState<string | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
   const [liveEvents, setLiveEvents] = useState<DirectorTurnEvent[]>([]);
-  const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
-  const attachInputRef = useRef<HTMLInputElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const projectIdRef = useRef(project.id);
+  projectIdRef.current = project.id;
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   // One-time carry-over of the pre-per-project global thread into the
@@ -130,8 +127,17 @@ export function SimpleChat() {
       bootedRef.current = true;
       return;
     }
+    // Abandon any in-flight turn: its reply belongs to the previous project.
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setThinking(false);
+    setError(null);
+    setActivity(null);
+    setLiveEvents([]);
     setMessages(loadMessages(storageKey(project.id)));
   }, [project.id]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     localStorage.setItem(storageKey(project.id), JSON.stringify(messages.slice(-MAX_PERSISTED)));
@@ -141,25 +147,32 @@ export function SimpleChat() {
     feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
   }, [messages.length, thinking, activity, liveEvents.length]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, attachments: GeneratedAsset[] = []) => {
     const trimmed = text.trim();
-    if ((!trimmed && !pendingAttachments.length) || thinking) return;
+    if ((!trimmed && !attachments.length) || thinking) return;
 
     const userMsg: DirectorMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${Date.now()}-${shortId()}`,
       role: 'user',
       content: trimmed,
-      attachmentAssetIds: pendingAttachments.length ? pendingAttachments.map((a) => a.id) : undefined,
+      attachmentAssetIds: attachments.length ? attachments.map((a) => a.id) : undefined,
       timestamp: new Date().toISOString(),
     };
     const nextMessages = [...messages, userMsg];
     setMessages(nextMessages);
     setInput('');
-    setPendingAttachments([]);
     setError(null);
     setActivity(null);
     setLiveEvents([]);
     setThinking(true);
+
+    // Everything this turn produces is tagged with the project it was sent on;
+    // state updates are discarded once that project is no longer on screen.
+    const turnProjectId = project.id;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const live = () => projectIdRef.current === turnProjectId;
 
     // Minimal workspace snapshot so the director respects the workflow selected
     // in the config panel (generation defaults come from activeWorkflow/subflow).
@@ -190,10 +203,8 @@ export function SimpleChat() {
     } — selected by the user in the Simple settings panel. Respect its defaults unless asked to override.`;
 
     try {
-      const res = await fetch('/api/director/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({
+      const { done, errored } = await streamDirectorTurn(
+        {
           messages: nextMessages.map((m) => ({
             role: m.role,
             content: m.content,
@@ -203,90 +214,58 @@ export function SimpleChat() {
           workspace,
           preferredLlm,
           preferredImageProvider,
-        }),
-      });
-
-      if (!res.ok || !res.body) {
-        const body = await res.text().catch(() => '');
-        let message = `Request failed (${res.status}).`;
-        try {
-          message = (JSON.parse(body).error as string) || message;
-        } catch {
-          // keep default
-        }
-        throw new Error(message);
-      }
-
-      let doneReceived = false;
-      let errorReceived = false;
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let sep: number;
-        while ((sep = buf.indexOf('\n\n')) !== -1) {
-          const chunk = buf.slice(0, sep);
-          buf = buf.slice(sep + 2);
-          for (const line of chunk.split('\n')) {
-            if (!line.startsWith('data: ')) continue;
-            const ev = JSON.parse(line.slice(6)) as DirectorTurnEvent;
-            if (ev.type === 'done') {
-              doneReceived = true;
-              setLiveEvents([]);
-              applyExternalMutations(
-                (ev.result.mutations ?? []) as WorkspaceMutation[],
-                (ev.result.createdJobs ?? []) as GenerationJob[],
-                (ev.result.createdAssets ?? []) as GeneratedAsset[],
-              );
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: `msg-${Date.now()}-ai`,
-                  role: 'assistant',
-                  content: ev.result.reply || 'Done.',
-                  createdAssetIds: (ev.result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
-                  providerUsed: ev.result.providerUsed,
-                  timestamp: new Date().toISOString(),
-                },
-              ]);
-            } else if (ev.type === 'error') {
-              errorReceived = true;
-              setError(ev.message);
-            } else if (ev.type === 'tool_start') {
+        },
+        controller.signal,
+        (ev) => {
+          if (ev.type === 'done') {
+            applyExternalMutations(
+              (ev.result.mutations ?? []) as WorkspaceMutation[],
+              (ev.result.createdJobs ?? []) as GenerationJob[],
+              (ev.result.createdAssets ?? []) as GeneratedAsset[],
+              turnProjectId,
+            );
+            if (!live()) return;
+            setLiveEvents([]);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `msg-${Date.now()}-ai-${shortId()}`,
+                role: 'assistant',
+                content: ev.result.reply || 'Done.',
+                createdAssetIds: (ev.result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
+                providerUsed: ev.result.providerUsed,
+                timestamp: new Date().toISOString(),
+              },
+            ]);
+          } else if (ev.type === 'error') {
+            if (live()) setError(ev.message);
+          } else if (ev.type === 'tool_start') {
+            if (live()) {
               setActivity(`Running ${ev.name}…`);
               setLiveEvents((prev) => [...prev, ev]);
-            } else if (ev.type === 'tool_end') {
+            }
+          } else if (ev.type === 'tool_end') {
+            if (live()) {
               setActivity(null);
               setLiveEvents((prev) => [...prev, ev]);
-            } else {
-              setLiveEvents((prev) => [...prev, ev]);
             }
+          } else if (live()) {
+            setLiveEvents((prev) => [...prev, ev]);
           }
-        }
-      }
-      if (!doneReceived && !errorReceived) {
+        },
+      );
+      if (!done && !errored) {
         throw new Error('Stream ended before the turn completed.');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach the image generator.');
+      if ((err as Error).name === 'AbortError') return; // abandoned by a project switch
+      if (live()) setError(err instanceof Error ? err.message : 'Unable to reach the image generator.');
     } finally {
-      setThinking(false);
-      setActivity(null);
+      if (live()) {
+        setThinking(false);
+        setActivity(null);
+      }
     }
-  };
-
-  const handleAttachFiles = (files: File[]) => {
-    const cap = 4 - pendingAttachments.length;
-    if (cap <= 0) {
-      showToast('Up to 4 images per message.');
-      return;
-    }
-    const picked = files.slice(0, cap);
-    if (picked.length < files.length) showToast('Up to 4 images per message.');
-    void persistUploads(picked).then((made) => setPendingAttachments((prev) => [...prev, ...made]));
   };
 
   return (
@@ -320,94 +299,13 @@ export function SimpleChat() {
           {configOpen && (
             <div className="mt-2.5 space-y-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Base diffusion workflow"
-                  value={activeWorkflow.id}
-                  onChange={(e) => selectWorkflow(e.target.value)}
-                  className="max-w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs font-medium text-[#F3F4F6] outline-none"
-                >
-                  {workflows.map((wf) => (
-                    <option key={wf.id} value={wf.id}>
-                      Base: {wf.name}
-                    </option>
-                  ))}
-                </select>
-
-                <span aria-hidden="true" className="text-xs text-[#646B78]">
-                  /
-                </span>
-
-                <select
-                  aria-label="LoRA subflow"
-                  value={activeSubflow?.id ?? '__base__'}
-                  onChange={(e) =>
-                    selectWorkflow(
-                      activeWorkflow.id,
-                      e.target.value === '__base__' ? null : e.target.value,
-                    )
-                  }
-                  className="max-w-full bg-[#0E0F12] border border-[#262A33] focus:border-[#E5A93B] rounded px-2.5 py-1 text-xs text-[#F3F4F6] outline-none"
-                >
-                  <option value="__base__">Base Model Only (No LoRAs)</option>
-                  {activeWorkflow.subflows.map((sf) => (
-                    <option key={sf.id} value={sf.id}>
-                      Subflow: {sf.name} ({sf.loras.length} LoRA{sf.loras.length === 1 ? '' : 's'})
-                    </option>
-                  ))}
-                </select>
+                <WorkflowSelects className="max-w-full" />
               </div>
 
               {/* Resolved workflow telemetry */}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums text-[#949BA8]">
-                <span className="text-[#D1D5DB]">{resolvedWorkflow.model.split('/').pop()}</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {resolvedWorkflow.sampler} / {resolvedWorkflow.scheduler}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>CFG {resolvedWorkflow.cfgScale}</span>
-                <span aria-hidden="true">·</span>
-                <span>{resolvedWorkflow.steps} steps</span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {resolvedWorkflow.width}×{resolvedWorkflow.height}
-                </span>
-                {resolvedWorkflow.loras.length > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex flex-wrap items-center gap-2 text-[#E5A93B]">
-                      {resolvedWorkflow.loras.map((l) => (
-                        <span key={l.name}>
-                          {l.name.split('/').pop()}:{l.strength.toFixed(2)}
-                        </span>
-                      ))}
-                    </span>
-                  </>
-                )}
-              </div>
+              <TelemetryBar />
 
-              <label className="flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={verboseDirector}
-                  onChange={(e) => setVerboseDirector(e.target.checked)}
-                  className="accent-[#E5A93B]"
-                />
-                Verbose agent feed
-              </label>
-
-              <label className="flex w-fit items-center gap-1.5 text-[11px] text-[#949BA8]">
-                Context window
-                <input
-                  type="number"
-                  min={4}
-                  max={200}
-                  value={directorContextMessages}
-                  onChange={(e) => setDirectorContextMessages(Number(e.target.value))}
-                  className="w-16 bg-[#0E0F12] border border-[#262A33] rounded px-1.5 py-0.5 text-[#F3F4F6] font-mono tabular-nums"
-                />
-                msgs
-              </label>
+              <AgentTuningControls className="" />
             </div>
           )}
         </div>
@@ -500,114 +398,21 @@ export function SimpleChat() {
 
           {verboseDirector && liveEvents.length > 0 && <AgentActivityFeed events={liveEvents} />}
 
-          {thinking && (
-            <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[#16181D] border border-[#262A33] text-xs text-[#949BA8]">
-              <Loader2 className="w-4 h-4 text-[#E5A93B] animate-spin shrink-0" />
-              <span className="flex-1">{activity ?? 'Generating…'}</span>
-              <button
-                type="button"
-                onClick={() => void interruptDirector()}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#FCA5A5] hover:bg-[#DC2626]/10 border border-[#DC2626]/40 rounded transition-colors shrink-0"
-              >
-                <Square className="w-3 h-3" />
-                Stop
-              </button>
-            </div>
-          )}
+          {thinking && <DirectorBusy label={activity ?? 'Generating…'} />}
 
-          {error && (
-            <div
-              role="alert"
-              className="px-4 py-3 rounded-xl bg-[#DC2626]/10 border border-[#DC2626]/40 text-xs text-[#FCA5A5]"
-            >
-              {error}
-            </div>
-          )}
+          {error && <ErrorBanner message={error} />}
         </div>
       </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send(input);
-        }}
-        className="shrink-0 border-t border-[#262A33] bg-[#16181D] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
-      >
-        {pendingAttachments.length > 0 && (
-          <div className="mx-auto mb-2 flex max-w-2xl flex-wrap gap-2">
-            {pendingAttachments.map((a) => (
-              <div
-                key={a.id}
-                className="relative h-16 w-16 overflow-hidden rounded-lg border border-[#262A33] bg-[#0E0F12]"
-              >
-                <StudioImage src={a.dataUrl ?? assetThumbUrl(a.id)} alt={a.title} className="h-full w-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setPendingAttachments((prev) => prev.filter((p) => p.id !== a.id))}
-                  aria-label={`Remove ${a.title}`}
-                  className="absolute right-0.5 top-0.5 rounded bg-[#0E0F12]/80 p-0.5 text-[#949BA8] hover:text-[#F3F4F6]"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="max-w-2xl mx-auto flex items-end gap-2.5 bg-[#0E0F12] border border-[#262A33] focus-within:border-[#E5A93B] rounded-xl p-2 transition-colors">
-          <textarea
-            rows={1}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void send(input);
-              }
-            }}
-            placeholder="Describe an image, or ask for an edit…"
-            className="flex-1 bg-transparent text-sm text-[#F3F4F6] placeholder-[#6B7280] outline-none resize-none leading-relaxed py-1.5"
-          />
-          <button
-            type="button"
-            onClick={() => attachInputRef.current?.click()}
-            disabled={thinking || pendingAttachments.length >= 4}
-            aria-label="Attach images to this message"
-            className="p-2 text-[#949BA8] hover:text-[#F3F4F6] hover:bg-[#1D2028] disabled:opacity-40 rounded-lg transition-colors shrink-0"
-          >
-            <ImagePlus className="w-4 h-4" />
-          </button>
-          <input
-            ref={attachInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []);
-              e.target.value = '';
-              if (files.length) handleAttachFiles(files);
-            }}
-          />
-          <button
-            type="submit"
-            disabled={thinking || (!input.trim() && !pendingAttachments.length)}
-            aria-label="Send"
-            className="p-2.5 bg-[#E5A93B] hover:bg-[#F0B84E] disabled:opacity-40 text-[#0E0F12] rounded-lg transition-colors shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setMessages([])}
-              aria-label="Clear chat"
-              className="p-2.5 text-[#949BA8] hover:text-[#F3F4F6] rounded-lg hover:bg-[#1D2028] transition-colors shrink-0"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      </form>
+      <Composer
+        value={input}
+        onValueChange={setInput}
+        onSubmit={(text, atts) => void send(text, atts)}
+        busy={thinking}
+        placeholder="Describe an image, or ask for an edit…"
+        onClear={messages.length > 0 ? () => setMessages([]) : undefined}
+        innerClassName="max-w-2xl mx-auto"
+      />
     </section>
   );
 }

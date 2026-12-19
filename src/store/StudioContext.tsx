@@ -66,6 +66,7 @@ import {
   type ProjectSummary,
 } from './studioApi.ts';
 import { loadPersistedState } from './studioDb.ts';
+import { streamDirectorTurn } from './directorStream.ts';
 
 export type NavTab = 'studio' | 'canvas' | 'queue' | 'mcp' | 'simple';
 
@@ -166,6 +167,7 @@ interface StudioContextValue {
     mutations: WorkspaceMutation[],
     newJobs?: GenerationJob[],
     newAssets?: GeneratedAsset[],
+    ownerProjectId?: string,
   ) => void;
   exportProjectJson: () => void;
   importProjectJson: (jsonText: string) => void;
@@ -333,6 +335,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const syncedAssetsRef = useRef<Map<string, GeneratedAsset>>(new Map());
+  // Director turn transport + always-current project id so events from a turn
+  // abandoned by a project switch are discarded instead of polluting the view.
+  const directorAbortRef = useRef<AbortController | null>(null);
+  const projectRef = useRef(project.id);
+  projectRef.current = project.id;
   const [savedProjects, setSavedProjects] = useState<ProjectSummary[]>([]);
 
   const showToast = useCallback((msg: string) => {
@@ -752,7 +759,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [assets]);
 
   const applyExternalMutations = useCallback(
-    (mutations: WorkspaceMutation[], newJobs?: GenerationJob[], newAssets?: GeneratedAsset[]) => {
+    (
+      mutations: WorkspaceMutation[],
+      newJobs?: GenerationJob[],
+      newAssets?: GeneratedAsset[],
+      ownerProjectId?: string,
+    ) => {
       if (newAssets?.length) {
         mergeServerAssets(newAssets);
       }
@@ -792,6 +804,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
       if (pageMutations.length > 0) {
         setProject((prev) => {
+          // Mutations from a turn sent on another project (abandoned mid-flight
+          // by a switch) must not be grafted onto the currently loaded project;
+          // the server holds them and they surface when that project reloads.
+          if (ownerProjectId && prev.id !== ownerProjectId) return prev;
           const pages = [...prev.pages];
           for (const m of pageMutations) {
             if (m.type === 'upsert_page') {
@@ -915,13 +931,14 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [project, activePage?.id, activeWorkflow.id, activeSubflow?.id, workflows, assets]);
 
   const applyTurnResult = useCallback(
-    (result: DirectorTurnResult) => {
+    (result: DirectorTurnResult, turnProjectId: string = project.id) => {
       applyExternalMutations(
         result.mutations ?? [],
         result.createdJobs ?? [],
         (result.createdAssets ?? []).map((a: GeneratedAsset) =>
-          a.projectId == null ? { ...a, projectId: project.id } : a,
+          a.projectId == null ? { ...a, projectId: turnProjectId } : a,
         ),
+        turnProjectId,
       );
       const assistantMsg: DirectorMessage = {
         id: `msg-${Date.now()}-ai-${shortId()}`,
@@ -931,7 +948,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         createdAssetIds: (result.createdAssets ?? []).map((a: GeneratedAsset) => a.id),
         providerUsed: result.providerUsed,
         timestamp: new Date().toISOString(),
-        projectId: project.id,
+        projectId: turnProjectId,
       };
       setMessages((prev) => [...prev, assistantMsg]);
       setLiveEvents([]);
@@ -1035,11 +1052,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setLiveEvents([]);
       setIsDirectorThinking(true);
 
+      // Tag everything this turn produces with the project it was sent on.
+      const turnProjectId = project.id;
+      directorAbortRef.current?.abort();
+      const controller = new AbortController();
+      directorAbortRef.current = controller;
+
       try {
-        const res = await fetch('/api/director/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-          body: JSON.stringify({
+        const { done, errored } = await streamDirectorTurn(
+          {
             messages: nextMessages.map((m) => ({
               role: m.role,
               content: m.content,
@@ -1049,49 +1070,20 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
             workspace: buildWorkspaceSnapshot(),
             preferredLlm,
             preferredImageProvider,
-          }),
-        });
-
-        if (!res.ok || !res.body) {
-          const text = await res.text().catch(() => '');
-          let message = `Director request failed (${res.status}).`;
-          try {
-            message = (JSON.parse(text).error as string) || message;
-          } catch {
-            // keep default message
-          }
-          throw new Error(message);
-        }
-
-        let doneReceived = false;
-        let errorReceived = false;
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = '';
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          let sep: number;
-          while ((sep = buf.indexOf('\n\n')) !== -1) {
-            const chunk = buf.slice(0, sep);
-            buf = buf.slice(sep + 2);
-            for (const line of chunk.split('\n')) {
-              if (!line.startsWith('data: ')) continue;
-              const ev = JSON.parse(line.slice(6)) as DirectorTurnEvent;
-              if (ev.type === 'done') {
-                doneReceived = true;
-                applyTurnResult(ev.result);
-              } else if (ev.type === 'error') {
-                errorReceived = true;
-                setDirectorError(ev.message);
-              } else {
-                setLiveEvents((prev) => [...prev, ev]);
-              }
+          },
+          controller.signal,
+          (ev) => {
+            if (ev.type === 'done') {
+              applyTurnResult(ev.result, turnProjectId);
+            } else if (ev.type === 'error') {
+              setDirectorError(ev.message);
+            } else if (projectRef.current === turnProjectId) {
+              // Transient feed events only belong to the project still on screen.
+              setLiveEvents((prev) => [...prev, ev]);
             }
-          }
-        }
-        if (!doneReceived && !errorReceived) {
+          },
+        );
+        if (!done && !errored) {
           // The SSE connection dropped mid-turn. The server keeps running the
           // turn and records it, so reattach instead of losing the reply.
           const res = await fetch('/api/director/active').then((r) => (r.ok ? r.json() : null));
@@ -1103,7 +1095,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           if (fresh?.result) {
-            applyTurnResult(fresh.result);
+            applyTurnResult(fresh.result, turnProjectId);
             return;
           }
           throw new Error('Director stream ended before the turn completed.');
@@ -1117,6 +1109,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           })
           .catch(() => {});
       } catch (err) {
+        if ((err as Error).name === 'AbortError') return; // abandoned by a switch/new send
         const msg = err instanceof Error ? err.message : 'Unable to reach Art Director.';
         setDirectorError(msg);
       } finally {
@@ -1136,6 +1129,21 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       startOrphanTurn,
     ],
   );
+
+  // Switching projects abandons any in-flight director turn client-side: the
+  // server keeps running it; its result surfaces when that project reloads.
+  const directorBootRef = useRef(true);
+  useEffect(() => {
+    if (directorBootRef.current) {
+      directorBootRef.current = false;
+      return;
+    }
+    directorAbortRef.current?.abort();
+    directorAbortRef.current = null;
+    setLiveEvents([]);
+    setIsDirectorThinking(false);
+    setDirectorError(null);
+  }, [project.id]);
 
   const iteratePanelInDirector = useCallback(
     (pageId: string, panel: PanelData) => {
