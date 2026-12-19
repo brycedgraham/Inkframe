@@ -23,6 +23,7 @@ import {
 } from '../store/StudioContext.tsx';
 import { assetThumbSrc } from '../store/studioApi.ts';
 import { AssetViewer } from './AssetViewer.tsx';
+import { Modal } from './Modal.tsx';
 import { StudioImage } from './StudioImage.tsx';
 import { WorkflowPresetManager as WorkflowPresetManagerBase } from './WorkflowPresetManager.tsx';
 
@@ -802,15 +803,11 @@ export function QueueAssetsDashboard() {
 
       {/* Place Asset into Page/Panel Modal */}
       {placingAsset && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
+        <Modal onClose={() => setPlacingAsset(null)} labelledBy="place-asset-title">
           <div className="w-full max-w-md bg-[#16181D] border border-[#262A33] rounded-lg p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
+                <h2 id="place-asset-title" className="font-display text-base font-semibold text-[#F3F4F6]">
                   Assign Artwork to Panel
                 </h2>
                 <p className="text-xs text-[#949BA8] mt-0.5 truncate">{placingAsset.title}</p>
@@ -850,7 +847,7 @@ export function QueueAssetsDashboard() {
               ))}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

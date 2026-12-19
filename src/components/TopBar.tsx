@@ -21,6 +21,7 @@ import {
   useSharedStudio,
   type NavTab,
 } from '../store/StudioContext.tsx';
+import { Modal } from './Modal.tsx';
 import { exportPageAsPng } from '../utils/exportPagePng.ts';
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -228,12 +229,7 @@ export function TopBar() {
       </header>
 
       {projectsOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="projects-dialog-title"
-        >
+        <Modal onClose={() => setProjectsOpen(false)} labelledBy="projects-dialog-title">
           <div className="w-full max-w-lg bg-[#16181D] border border-[#262A33] rounded-lg p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -339,16 +335,11 @@ export function TopBar() {
               })}
             </div>
           </div>
-        </div>
+        </Modal>
       )}
 
       {exportOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="export-dialog-title"
-        >
+        <Modal onClose={() => setExportOpen(false)} labelledBy="export-dialog-title">
           <div className="w-full max-w-md bg-[#16181D] border border-[#262A33] rounded-lg p-6 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -468,7 +459,7 @@ export function TopBar() {
               </div>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   );

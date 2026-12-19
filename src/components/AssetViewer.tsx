@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { GeneratedAsset } from '../shared/types.ts';
 import { assetSrc } from '../store/studioApi.ts';
+import { Modal } from './Modal.tsx';
 
 interface AssetViewerProps {
   assets: GeneratedAsset[];
@@ -30,20 +31,10 @@ export function AssetViewer({ assets, index, onClose, onIndexChange }: AssetView
     setTy(0);
   }, [index]);
 
-  // Lock body scroll while the viewer is open.
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
-
-  // Keyboard: Escape closes, arrows step through assets (clamped, no wrap).
+  // Arrows step through assets (clamped, no wrap); Escape and scroll lock live in Modal.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowLeft') onIndexChange(Math.max(0, index - 1));
+      if (e.key === 'ArrowLeft') onIndexChange(Math.max(0, index - 1));
       else if (e.key === 'ArrowRight') onIndexChange(Math.min(assets.length - 1, index + 1));
     };
     window.addEventListener('keydown', onKey);
@@ -132,11 +123,10 @@ export function AssetViewer({ assets, index, onClose, onIndexChange }: AssetView
 
   const asset = assets[index];
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <Modal
+      onClose={onClose}
+      labelledBy="asset-viewer-title"
+      overlayClassName="fixed inset-0 z-50 bg-black/85 flex items-center justify-center"
     >
       <img
         ref={imgRef}
@@ -157,11 +147,11 @@ export function AssetViewer({ assets, index, onClose, onIndexChange }: AssetView
         }}
       />
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 text-center pointer-events-none">
-        <div className="text-xs font-medium text-[#D1D5DB]">{asset.title}</div>
+        <div id="asset-viewer-title" className="text-xs font-medium text-[#D1D5DB]">{asset.title}</div>
         <div className="text-[11px] text-[#949BA8] tabular-nums">
           {index + 1} / {assets.length}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
