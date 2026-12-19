@@ -107,7 +107,7 @@ export function TopBar() {
 
   return (
     <>
-      <header className="relative h-14 shrink-0 border-b border-[#262A33] bg-[#0E0F12] px-6 flex items-center justify-between gap-8">
+      <header className="relative z-40 h-14 shrink-0 border-b border-[#262A33] bg-[#0E0F12] px-6 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line brand wordmark */}
         <button
           type="button"
@@ -154,7 +154,8 @@ export function TopBar() {
           >
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
-          <div className="flex items-center gap-1 shrink-0">
+          {/* Page-edit undo/redo targets the desktop-only views; hidden on phones. */}
+          <div className="hidden md:flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={undoPages}
@@ -190,9 +191,11 @@ export function TopBar() {
           <button
             type="button"
             onClick={() => setExportOpen(true)}
-            className="px-4 py-2 text-xs font-semibold text-[#0E0F12] bg-[#E5A93B] hover:bg-[#F0B84E] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F3F4F6] focus-visible:outline-offset-2"
+            aria-label="Export Book"
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0E0F12] bg-[#E5A93B] hover:bg-[#F0B84E] rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F3F4F6] focus-visible:outline-offset-2"
           >
-            Export Book
+            <Download className="w-3.5 h-3.5 sm:hidden" aria-hidden="true" />
+            <span className="hidden sm:inline">Export Book</span>
           </button>
         </div>
 

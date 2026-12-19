@@ -13,9 +13,12 @@ Baseline check: `tsc --noEmit` (TS 7.0.2 native) passes clean across 334 files.
 - **P2 polish — done**: SSE `: ping` heartbeat, shared `Modal` (focus trap / Esc / focus restore)
   adopted by all four overlays, artboard keyboard placement + rAF-coalesced drag with exact commit,
   StudioImage skeleton, inline SVG favicon + `theme-color`, third webfont dropped.
-- **Open**: mobile posture decision (P2 section) and live GPU verification —
-  `scripts/verify-edit-gpu.ts`, full test suite on the GPU box, observing a `: ping` on a >15 s
-  director SSE turn. Needs a smaller loaded model to free VRAM first.
+- **Mobile posture (decided: declare desktop)**: below `lg`, Studio and Canvas open behind an
+  explainer with a "Continue here anyway" opt-in; header stays clickable above it (`z-40`), page-edit
+  undo/redo hides on phones, Export Book collapses to an icon below `sm`. Verified at 375×812:
+  Simple chat, Queue & Assets grid, and the asset lightbox all fit with no horizontal overflow.
+- **Open**: live GPU verification — `scripts/verify-edit-gpu.ts`, full test suite on the GPU box,
+  observing a `: ping` on a >15 s director SSE turn. Needs a smaller loaded model to free VRAM first.
 
 ## Review snapshot (evidence for the items below)
 

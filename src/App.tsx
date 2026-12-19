@@ -29,9 +29,12 @@ function EmptyProjectNote() {
 
 function InkframeShell() {
   const { activeTab, activePage, toastMessage } = useStudio();
+  // Studio & Canvas are declared desktop-only (improvement plan mobile posture):
+  // below the lg breakpoint they open behind an explainer with an explicit opt-in.
+  const [narrowOverride, setNarrowOverride] = useState(false);
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#0E0F12] text-[#F3F4F6]">
+    <div className="relative h-screen w-screen overflow-hidden flex flex-col bg-[#0E0F12] text-[#F3F4F6]">
       <TopBar />
 
       {activeTab === 'studio' && <StudioWorkspace />}
@@ -39,6 +42,27 @@ function InkframeShell() {
       {activeTab === 'queue' && <QueueAssetsDashboard />}
       {activeTab === 'mcp' && <McpBridgeView />}
       {activeTab === 'simple' && <SimpleChat />}
+
+      {(activeTab === 'studio' || activeTab === 'canvas') && !narrowOverride && (
+        <div className="lg:hidden absolute inset-0 z-30 bg-[#0E0F12] flex flex-col items-center justify-center gap-4 p-8 text-center">
+          <svg viewBox="0 0 24 24" className="w-10 h-10 text-[#E5A93B]" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <rect x="2.5" y="4" width="19" height="13" rx="2" />
+            <path d="M8 21h8M12 17v4" />
+          </svg>
+          <h2 className="font-display text-lg font-semibold">Studio &amp; Canvas are desktop views</h2>
+          <p className="text-sm text-[#949BA8] max-w-sm leading-relaxed">
+            Panel dragging, artboard placement, and the workflow toolbar need a wider screen.
+            Simple mode gives you the full Art Director, generation queue, and asset viewer on a phone.
+          </p>
+          <button
+            type="button"
+            onClick={() => setNarrowOverride(true)}
+            className="px-4 py-2 text-sm font-medium bg-[#1D2028] hover:bg-[#252934] border border-[#262A33] rounded-md text-[#F3F4F6] transition-colors"
+          >
+            Continue here anyway
+          </button>
+        </div>
+      )}
 
       {toastMessage && (
         <div
