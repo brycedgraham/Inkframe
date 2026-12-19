@@ -6,6 +6,7 @@ import type {
   GeneratedAsset,
   LlmProviderId,
   ImageProviderId,
+  PageData,
   StudioProject,
   WorkflowPreset,
 } from '../shared/types.ts';
@@ -14,9 +15,11 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'studio.db');
 const ASSETS_DIR = path.join(DATA_DIR, 'assets');
 export const THUMBS_DIR = path.join(DATA_DIR, 'thumbs');
+export const RENDERS_DIR = path.join(DATA_DIR, 'renders');
 
 fs.mkdirSync(ASSETS_DIR, { recursive: true });
 fs.mkdirSync(THUMBS_DIR, { recursive: true });
+fs.mkdirSync(RENDERS_DIR, { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
 db.exec(`
@@ -270,6 +273,21 @@ export function getProjectById(id: string): StudioProject | null {
   const row = qProjectDataById.get(id) as { data: string } | undefined;
   if (!row) return null;
   return JSON.parse(row.data) as StudioProject;
+}
+
+/** Locate the page with this id across all projects; null when absent. */
+export function findPageById(pageId: string): { project: StudioProject; page: PageData } | null {
+  for (const row of qProjectSummaries.all() as { data: string }[]) {
+    let parsed: StudioProject;
+    try {
+      parsed = JSON.parse(row.data) as StudioProject;
+    } catch {
+      continue;
+    }
+    const page = parsed.pages?.find((p) => p.id === pageId);
+    if (page) return { project: parsed, page };
+  }
+  return null;
 }
 
 export function deleteProject(id: string): void {

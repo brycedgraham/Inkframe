@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createPageFromTemplate } from '../shared/templates.ts';
 import { DEFAULT_WORKFLOW_PRESETS, matchModelFromCatalog, resolveWorkflowConfig } from '../shared/workflows.ts';
 import type {
@@ -7,16 +9,20 @@ import type {
   ImageProviderId,
   McpInvocationLog,
   McpToolDefinition,
+  PageData,
   PageMode,
+  PanelData,
   SwarmModelItem,
   TailDirection,
   TextColor,
+  TextElement,
   TextElementKind,
   WorkflowPreset,
   WorkspaceMutation,
 } from '../shared/types.ts';
 import { queueManager } from './queueManager.ts';
-import { getAssetFile } from './studioStore.ts';
+import { applyMutationsToPage, renderPageToPng } from './renderPage.ts';
+import { findPageById, getAssetFile, RENDERS_DIR } from './studioStore.ts';
 import { scaleToMegapixels, swarmuiClient } from './swarmuiClient.ts';
 
 export const MCP_INSTRUCTIONS = `Inkframe is a SwarmUI-backed comic/storybook studio exposed over MCP.
@@ -345,6 +351,85 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         strength: { type: 'number', description: 'LoRA weight between -2.0 and 2.0 (default 0.75).' },
       },
       required: ['lora_name'],
+    },
+  },
+  {
+    name: 'studio_render_page',
+    category: 'studio',
+    description:
+      'Rasterize the composited page (panels, speech bubbles, captions, prose, layout) to a PNG and attach it to your context for visual review.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string', description: 'Target page ID.' },
+      },
+      required: ['page_id'],
+    },
+  },
+  {
+    name: 'studio_update_text_element',
+    category: 'studio',
+    description:
+      'Patch an existing text element (speech bubble, thought, shout, caption, or prose block) on a page: position, size, text, font size, tail, color, shadow, alignment, speaker, or prose backdrop.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string', description: 'Target page ID.' },
+        element_id: { type: 'string', description: 'Text element ID (txt-…).' },
+        x: { type: 'number', description: 'Left position percentage (2 to 82).' },
+        y: { type: 'number', description: 'Top position percentage (2 to 84).' },
+        width: { type: 'number', description: 'Width percentage (14 to 86).' },
+        height: { type: 'number', description: 'Height percentage (8 to 68).' },
+        text: { type: 'string', description: 'Replacement lettering text.' },
+        font_size: { type: 'number', description: 'Font size in pixels (11 to 26).' },
+        tail_direction: {
+          type: 'string',
+          enum: ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'none'],
+        },
+        text_color: { type: 'string', enum: ['black', 'white', 'gray', 'outline'] },
+        text_shadow: { type: 'boolean', description: 'Soft drop shadow behind the lettering.' },
+        align: { type: 'string', enum: ['left', 'center', 'right'] },
+        speaker: { type: 'string', description: 'Character name.' },
+        prose_backdrop: { type: 'boolean', description: 'Prose only: white rectangle behind the text block.' },
+        prose_backdrop_opacity: { type: 'number', description: 'Backdrop opacity from 0 to 1.' },
+      },
+      required: ['page_id', 'element_id'],
+    },
+  },
+  {
+    name: 'studio_delete_text_element',
+    category: 'studio',
+    description: 'Remove a text element (speech bubble, caption, or prose block) from a page.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string', description: 'Target page ID.' },
+        element_id: { type: 'string', description: 'Text element ID (txt-…).' },
+      },
+      required: ['page_id', 'element_id'],
+    },
+  },
+  {
+    name: 'studio_update_panel',
+    category: 'studio',
+    description:
+      'Patch a panel on a page: position, size, caption, border width, or image fit (scale zoom, offset pan).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string', description: 'Target page ID.' },
+        panel_id: { type: 'string', description: 'Panel ID (e.g. panel-1).' },
+        x: { type: 'number', description: 'Left position percentage (0 to 95).' },
+        y: { type: 'number', description: 'Top position percentage (0 to 95).' },
+        width: { type: 'number', description: 'Width percentage (5 to 100).' },
+        height: { type: 'number', description: 'Height percentage (5 to 100).' },
+        caption: { type: 'string', description: 'Replacement panel caption.' },
+        border_width: { type: 'number', description: 'Border width (0 to 12).' },
+        scale: { type: 'number', description: 'Image zoom factor (0.5 to 3).' },
+        offset_x: { type: 'number', description: 'Image pan as percent of panel width (-50 to 50).' },
+        offset_y: { type: 'number', description: 'Image pan as percent of panel height (-50 to 50).' },
+      },
+      required: ['page_id', 'panel_id'],
     },
   },
 ];
@@ -871,6 +956,122 @@ export async function executeMcpTool(
         const resolved = resolveWorkflowConfig(wf, sf);
         result = { ok: true, activeWorkflowId: wf.id, activeSubflowId: sf?.id, resolved };
         summary = `Switched workflow to ${wf.name}${sf ? ` → ${sf.name}` : ''} (${resolved.sampler}/${resolved.scheduler}, CFG ${resolved.cfgScale}, ${resolved.steps} steps).`;
+        break;
+      }
+
+      case 'studio_render_page': {
+        const pageId = String(args.page_id ?? '').trim();
+        if (!pageId) throw new Error('page_id is required.');
+        // Saved page first; in-turn upsert_page mutations cover pages created this turn.
+        const found = findPageById(pageId);
+        const inTurn = ctx.mutations.find(
+          (m): m is Extract<WorkspaceMutation, { type: 'upsert_page' }> =>
+            m.type === 'upsert_page' && m.page.id === pageId,
+        );
+        const basePage: PageData | undefined = found?.page ?? inTurn?.page;
+        if (!basePage) {
+          status = 'error';
+          result = { error: `Unknown page_id "${pageId}".` };
+          summary = `No page found for id ${pageId}.`;
+          break;
+        }
+        const page = applyMutationsToPage(basePage, ctx.mutations);
+        const resolveAsset = (assetId: string): Buffer | null => {
+          const live = ctx.createdAssets.find((a) => a.id === assetId);
+          if (live?.dataUrl) {
+            return Buffer.from(live.dataUrl.slice(live.dataUrl.indexOf(',') + 1), 'base64');
+          }
+          const file = getAssetFile(assetId);
+          if (file) {
+            try {
+              return fs.readFileSync(file.absPath);
+            } catch {
+              return null;
+            }
+          }
+          return null;
+        };
+        const { buf, width, height } = await renderPageToPng(page, resolveAsset);
+        const savedTo = path.join(RENDERS_DIR, `${pageId}.png`);
+        fs.writeFileSync(savedTo, buf);
+        result = { pageId, width, height, bytes: buf.length, savedTo };
+        summary = `Rendered composited page ${pageId} (${width}x${height}).`;
+        break;
+      }
+
+      case 'studio_update_text_element': {
+        const pageId = String(args.page_id ?? '').trim();
+        const elementId = String(args.element_id ?? '').trim();
+        if (!pageId || !elementId) throw new Error('page_id and element_id are required.');
+        const patch: Partial<Omit<TextElement, 'id' | 'kind'>> = {};
+        if (args.x !== undefined) patch.x = Math.max(2, Math.min(82, Number(args.x)));
+        if (args.y !== undefined) patch.y = Math.max(2, Math.min(84, Number(args.y)));
+        if (args.width !== undefined) patch.width = Math.max(14, Math.min(86, Number(args.width)));
+        if (args.height !== undefined) patch.height = Math.max(8, Math.min(68, Number(args.height)));
+        if (typeof args.text === 'string' && args.text.trim()) patch.text = args.text.trim();
+        if (args.font_size !== undefined) patch.fontSize = Math.max(11, Math.min(26, Number(args.font_size)));
+        if (args.tail_direction !== undefined) {
+          const allowedTails: TailDirection[] = ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'none'];
+          if (allowedTails.includes(args.tail_direction as TailDirection)) {
+            patch.tailDirection = args.tail_direction as TailDirection;
+          }
+        }
+        if (args.text_color !== undefined) {
+          const allowedColors: TextColor[] = ['black', 'white', 'gray', 'outline'];
+          if (allowedColors.includes(args.text_color as TextColor)) {
+            patch.textColor = args.text_color as TextColor;
+          }
+        }
+        if (args.text_shadow !== undefined) patch.textShadow = args.text_shadow === true;
+        if (args.align !== undefined && ['left', 'center', 'right'].includes(String(args.align))) {
+          patch.align = args.align as 'left' | 'center' | 'right';
+        }
+        if (typeof args.speaker === 'string') patch.speaker = args.speaker;
+        if (args.prose_backdrop !== undefined) patch.proseBackdrop = args.prose_backdrop === true;
+        if (args.prose_backdrop_opacity !== undefined) {
+          patch.proseBackdropOpacity = Math.max(0, Math.min(1, Number(args.prose_backdrop_opacity)));
+        }
+        ctx.mutations.push({ type: 'update_text_element', pageId, elementId, patch });
+        result = { ok: true, pageId, elementId, patch };
+        summary = `Updated text element ${elementId} on ${pageId}.`;
+        break;
+      }
+
+      case 'studio_delete_text_element': {
+        const pageId = String(args.page_id ?? '').trim();
+        const elementId = String(args.element_id ?? '').trim();
+        if (!pageId || !elementId) throw new Error('page_id and element_id are required.');
+        ctx.mutations.push({ type: 'delete_text_element', pageId, elementId });
+        result = { ok: true };
+        summary = `Deleted text element ${elementId} from ${pageId}.`;
+        break;
+      }
+
+      case 'studio_update_panel': {
+        const pageId = String(args.page_id ?? '').trim();
+        const panelId = String(args.panel_id ?? '').trim();
+        if (!pageId || !panelId) throw new Error('page_id and panel_id are required.');
+        const patch: Partial<Omit<PanelData, 'id' | 'label' | 'assetId' | 'zIndex'>> = {};
+        if (args.x !== undefined) patch.x = Math.max(0, Math.min(95, Number(args.x)));
+        if (args.y !== undefined) patch.y = Math.max(0, Math.min(95, Number(args.y)));
+        if (args.width !== undefined) patch.width = Math.max(5, Math.min(100, Number(args.width)));
+        if (args.height !== undefined) patch.height = Math.max(5, Math.min(100, Number(args.height)));
+        if (typeof args.caption === 'string') patch.caption = args.caption;
+        if (args.border_width !== undefined) patch.borderWidth = Math.max(0, Math.min(12, Number(args.border_width)));
+        const scale = args.scale !== undefined ? Math.max(0.5, Math.min(3, Number(args.scale))) : undefined;
+        const offsetX = args.offset_x !== undefined ? Math.max(-50, Math.min(50, Number(args.offset_x))) : undefined;
+        const offsetY = args.offset_y !== undefined ? Math.max(-50, Math.min(50, Number(args.offset_y))) : undefined;
+        if (scale !== undefined || offsetX !== undefined || offsetY !== undefined) {
+          const current = findPageById(pageId)?.page.panels.find((p) => p.id === panelId);
+          patch.imageTransform = {
+            scale: scale ?? current?.imageTransform.scale ?? 1,
+            offsetX: offsetX ?? current?.imageTransform.offsetX ?? 0,
+            offsetY: offsetY ?? current?.imageTransform.offsetY ?? 0,
+          };
+        }
+        ctx.mutations.push({ type: 'update_panel', pageId, panelId, patch });
+        result = { ok: true, pageId, panelId, patch };
+        summary = `Updated panel ${panelId} on ${pageId}.`;
         break;
       }
 

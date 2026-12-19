@@ -90,6 +90,22 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
     null,
     2,
   ),
+  studio_render_page: JSON.stringify({ page_id: 'page-1' }, null, 2),
+  studio_update_text_element: JSON.stringify(
+    { page_id: 'page-1', element_id: 'txt-abc123', x: 12, y: 6 },
+    null,
+    2,
+  ),
+  studio_delete_text_element: JSON.stringify(
+    { page_id: 'page-1', element_id: 'txt-abc123' },
+    null,
+    2,
+  ),
+  studio_update_panel: JSON.stringify(
+    { page_id: 'page-1', panel_id: 'panel-1', scale: 1.1, offset_x: 5 },
+    null,
+    2,
+  ),
 };
 
 export function McpBridgeView() {

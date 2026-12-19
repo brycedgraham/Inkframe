@@ -263,6 +263,23 @@ export type WorkspaceMutation =
       workflowId: string;
       subflowId: string;
       lora: LoraSpec;
+    }
+  | {
+      type: 'update_text_element';
+      pageId: string;
+      elementId: string;
+      patch: Partial<Omit<TextElement, 'id' | 'kind'>>;
+    }
+  | {
+      type: 'delete_text_element';
+      pageId: string;
+      elementId: string;
+    }
+  | {
+      type: 'update_panel';
+      pageId: string;
+      panelId: string;
+      patch: Partial<Omit<PanelData, 'id' | 'label' | 'assetId' | 'zIndex'>>;
     };
 
 export interface SwarmModelItem {

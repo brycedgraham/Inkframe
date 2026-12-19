@@ -649,7 +649,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         (m) =>
           m.type === 'upsert_page' ||
           m.type === 'assign_panel_asset' ||
-          m.type === 'add_text_element',
+          m.type === 'add_text_element' ||
+          m.type === 'update_text_element' ||
+          m.type === 'delete_text_element' ||
+          m.type === 'update_panel',
       );
       const workflowMutations = mutations.filter(
         (m) => m.type === 'select_workflow' || m.type === 'add_lora_to_subflow',
@@ -697,6 +700,40 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
                 pages[idx] = {
                   ...target,
                   textElements: [...target.textElements, m.element],
+                };
+                latestPageId = m.pageId;
+              }
+            } else if (m.type === 'update_text_element') {
+              const idx = pages.findIndex((p) => p.id === m.pageId);
+              if (idx >= 0) {
+                const target = pages[idx];
+                pages[idx] = {
+                  ...target,
+                  textElements: target.textElements.map((el) =>
+                    el.id === m.elementId ? { ...el, ...m.patch } : el,
+                  ),
+                };
+                latestPageId = m.pageId;
+              }
+            } else if (m.type === 'delete_text_element') {
+              const idx = pages.findIndex((p) => p.id === m.pageId);
+              if (idx >= 0) {
+                const target = pages[idx];
+                pages[idx] = {
+                  ...target,
+                  textElements: target.textElements.filter((el) => el.id !== m.elementId),
+                };
+                latestPageId = m.pageId;
+              }
+            } else if (m.type === 'update_panel') {
+              const idx = pages.findIndex((p) => p.id === m.pageId);
+              if (idx >= 0) {
+                const target = pages[idx];
+                pages[idx] = {
+                  ...target,
+                  panels: target.panels.map((panel) =>
+                    panel.id === m.panelId ? { ...panel, ...m.patch } : panel,
+                  ),
                 };
                 latestPageId = m.pageId;
               }

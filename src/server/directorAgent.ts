@@ -28,6 +28,7 @@ Your job is to collaborate conversationally with the creator and actively use yo
 4. Build real pages on the canvas: Use studio_create_or_update_page to create comic panel grids (comic-establishing-3, comic-classic-2x2, comic-action-3row, comic-manga-dynamic, comic-hero-splash) or illustrated storybook spreads (storybook-facing-spread, storybook-full-bleed, storybook-chapter-opener).
 5. Generate and place panel artwork: Call swarm_generate_image (passing target_page_id and target_panel_id to place artwork immediately, or follow up with studio_assign_asset_to_panel). To restyle or alter an existing asset from plain-language instructions, call swarm_edit_image with reference_asset_ids set to that asset.
 6. Letter comics & compose storybook prose: Use studio_add_text_element to add punchy speech bubbles, thought bubbles, shouts, comic captions, or lyrical storybook prose blocks positioned cleanly over each panel. Set text_color to black, white, gray, or outline — outline (white text with a black outline) stays readable over busy artwork. Storybook prose blocks also accept prose_backdrop and prose_backdrop_opacity (0–1) for a white backing rectangle. text_shadow adds a soft drop shadow so lettering pops over busy artwork.
+7. Review the composited page: call studio_render_page after lettering or layout changes to see the assembled page (bubbles, captions, prose, panel layout) attached to your context; fix overflow, collisions, and misplacement with studio_update_text_element / studio_update_panel / studio_delete_text_element and re-render.
 
 Operational rules:
 - When the user asks to create a scene, page, comic strip, storybook spread, or iterate on an existing panel, take action immediately using your tools rather than only describing what you would do.
@@ -93,10 +94,35 @@ After every swarm_generate_image, swarm_edit_image, or studio_inspect_asset call
   - Missing or extra elements: patch the prompt (add tags, or add negative_prompt entries).
 - Budget: at most 2 refinement attempts per asset. After that, report what remains wrong and stop refining it.
 - Creator uploads: user messages may attach creator-uploaded images; their asset IDs are listed inline in "[Creator-uploaded image(s) attached: …]". Uploaded images are ordinary studio assets — swarm_edit_image (reference_asset_ids) and swarm_generate_image (init_asset_id) accept them. When asked to edit, remix, or restyle an attached image, call the edit tool on that asset ID; never claim you edited it without a successful tool call.
-- Older attached images are evicted automatically (rolling window of 6); call studio_inspect_asset to look at an evicted or earlier asset again.`;
+- Older attached images are evicted automatically (rolling window of 6); call studio_inspect_asset to look at an evicted or earlier asset again.
+- After studio_render_page, judge bubble/tail placement, lettering fit inside bubble bounds, text overflow past panel edges, and caption/prose readability; at most 2 layout iterations per page, then report.`;
 
 const MAX_STEPS = 16;
 const VISION_WINDOW = 6;
+
+const PAGE_EVICT_TEXT = '[evicted from context: earlier composited page. Re-render with studio_render_page.]';
+
+/** studio_render_page results are unknown-shaped; narrow pageId/savedTo. */
+function renderPageInfo(result: unknown): { pageId?: string; savedTo?: string } {
+  if (typeof result !== 'object' || result === null) return {};
+  return {
+    pageId: 'pageId' in result && typeof result.pageId === 'string' ? result.pageId : undefined,
+    savedTo: 'savedTo' in result && typeof result.savedTo === 'string' ? result.savedTo : undefined,
+  };
+}
+
+/** Downscale a composited page PNG for the vision window (bounded tokens, like the 512px asset path). */
+async function loadPageVisionImage(savedTo: string): Promise<{ mime: string; base64: string } | null> {
+  try {
+    const buf = await sharp(fs.readFileSync(savedTo))
+      .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 85 })
+      .toBuffer();
+    return { mime: 'image/jpeg', base64: buf.toString('base64') };
+  } catch {
+    return null;
+  }
+}
 
 /**
 * How many conversation messages of history each LLM call receives. Studio
@@ -352,7 +378,11 @@ async function runOpenAiLoop(
 
   const tools = getOpenAiTools();
 
-  const pushVision = (text: string, img: { mime: string; base64: string }) => {
+  const pushVision = (
+    text: string,
+    img: { mime: string; base64: string },
+    evictText = '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]',
+  ) => {
     chatMessages.push({
       role: 'user',
       content: [
@@ -360,10 +390,7 @@ async function runOpenAiLoop(
         { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.base64}` } },
       ],
     });
-    trackVision({
-      role: 'user',
-      content: '[evicted from context: earlier generated image. Re-fetch with studio_inspect_asset.]',
-    });
+    trackVision({ role: 'user', content: evictText });
   };
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -489,13 +516,28 @@ async function runOpenAiLoop(
         outcome.status === 'ok' &&
         (tc.function.name === 'swarm_generate_image' ||
           tc.function.name === 'swarm_edit_image' ||
-          tc.function.name === 'studio_inspect_asset')
+          tc.function.name === 'studio_inspect_asset' ||
+          tc.function.name === 'studio_render_page')
       ) {
-        const assetId = assetIdOf(outcome.result);
-        if (assetId) {
-          const img = await loadAssetVisionImage(assetId, ctx.createdAssets);
-          if (img) {
-            pushVision(`Artwork ${assetId} — inspect it against the prompt before continuing.`, img);
+        if (tc.function.name === 'studio_render_page') {
+          const { pageId, savedTo } = renderPageInfo(outcome.result);
+          if (savedTo) {
+            const img = await loadPageVisionImage(savedTo);
+            if (img) {
+              pushVision(
+                `Composited page ${pageId ?? ''} — inspect bubble placement, lettering fit, and panel layout. Adjust with studio_update_text_element / studio_update_panel, then call studio_render_page again.`,
+                img,
+                PAGE_EVICT_TEXT,
+              );
+            }
+          }
+        } else {
+          const assetId = assetIdOf(outcome.result);
+          if (assetId) {
+            const img = await loadAssetVisionImage(assetId, ctx.createdAssets);
+            if (img) {
+              pushVision(`Artwork ${assetId} — inspect it against the prompt before continuing.`, img);
+            }
           }
         }
       }
@@ -586,7 +628,9 @@ async function runGeminiLoop(
     }
 
     const responseParts: Part[] = [];
-    const visionQueue: string[] = [];
+    const visionQueue: Array<
+      { kind: 'asset'; assetId: string } | { kind: 'page'; pageId: string; savedTo: string }
+    > = [];
     for (const fc of functionCalls) {
       const toolName = fc.name ?? '';
       const args = (fc.args ?? {}) as Record<string, unknown>;
@@ -627,10 +671,16 @@ async function runGeminiLoop(
         outcome.status === 'ok' &&
         (toolName === 'swarm_generate_image' ||
           toolName === 'swarm_edit_image' ||
-          toolName === 'studio_inspect_asset')
+          toolName === 'studio_inspect_asset' ||
+          toolName === 'studio_render_page')
       ) {
-        const assetId = assetIdOf(outcome.result);
-        if (assetId) visionQueue.push(assetId);
+        if (toolName === 'studio_render_page') {
+          const { pageId, savedTo } = renderPageInfo(outcome.result);
+          if (savedTo) visionQueue.push({ kind: 'page', pageId: pageId ?? '', savedTo });
+        } else {
+          const assetId = assetIdOf(outcome.result);
+          if (assetId) visionQueue.push({ kind: 'asset', assetId });
+        }
       }
     }
 
@@ -639,13 +689,28 @@ async function runGeminiLoop(
       parts: responseParts,
     });
 
-    for (const assetId of visionQueue) {
-      const img = await loadAssetVisionImage(assetId, ctx.createdAssets);
+    for (const item of visionQueue) {
+      if (item.kind === 'page') {
+        const img = await loadPageVisionImage(item.savedTo);
+        if (!img) continue;
+        contents.push({
+          role: 'user',
+          parts: [
+            {
+              text: `Composited page ${item.pageId} — inspect bubble placement, lettering fit, and panel layout. Adjust with studio_update_text_element / studio_update_panel, then call studio_render_page again.`,
+            },
+            { inlineData: { mimeType: img.mime, data: img.base64 } },
+          ],
+        });
+        trackVision({ role: 'user', parts: [{ text: PAGE_EVICT_TEXT }] });
+        continue;
+      }
+      const img = await loadAssetVisionImage(item.assetId, ctx.createdAssets);
       if (!img) continue;
       contents.push({
         role: 'user',
         parts: [
-          { text: `Artwork ${assetId} — inspect it against the prompt before continuing.` },
+          { text: `Artwork ${item.assetId} — inspect it against the prompt before continuing.` },
           { inlineData: { mimeType: img.mime, data: img.base64 } },
         ],
       });
