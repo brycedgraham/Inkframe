@@ -22,7 +22,7 @@ import type {
 } from '../shared/types.ts';
 import { queueManager } from './queueManager.ts';
 import { applyMutationsToPage, renderPageToPng } from './renderPage.ts';
-import { findPageById, getAssetFile, RENDERS_DIR } from './studioStore.ts';
+import { findPageById, getAssetFile, RENDERS_DIR, safeId } from './studioStore.ts';
 import { scaleToMegapixels, swarmuiClient } from './swarmuiClient.ts';
 
 export const MCP_INSTRUCTIONS = `Inkframe is a SwarmUI-backed comic/storybook studio exposed over MCP.
@@ -962,6 +962,12 @@ export async function executeMcpTool(
       case 'studio_render_page': {
         const pageId = String(args.page_id ?? '').trim();
         if (!pageId) throw new Error('page_id is required.');
+        if (!safeId(pageId)) {
+          status = 'error';
+          result = { error: `Unsafe page_id "${pageId}" (filename characters only).` };
+          summary = `Rejected unsafe page_id ${pageId}.`;
+          break;
+        }
         // Saved page first; in-turn upsert_page mutations cover pages created this turn.
         const found = findPageById(pageId);
         const inTurn = ctx.mutations.find(

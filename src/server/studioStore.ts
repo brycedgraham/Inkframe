@@ -135,6 +135,15 @@ const upSetting = db.prepare(
   'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
 );
 
+// Asset/page ids double as filenames (assets/<id>.<ext>, thumbs, renders), so
+// anything that could escape its directory is rejected. Disallowing a leading
+// dot kills ".", "..", and hidden files in one rule.
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export function safeId(id: string): boolean {
+  return ID_RE.test(id);
+}
+
 function decodeDataUrl(dataUrl: string): { mime: string; buf: Buffer } {
   const m = /^data:([^;]+);base64,(.*)$/.exec(dataUrl);
   if (!m) throw new Error('Invalid data URL');
@@ -350,9 +359,14 @@ export function saveAssets(assets: GeneratedAsset[]): void {
     let relPath = existing?.path ?? path.join('assets', `${a.id}.png`);
     let mime = existing?.mime ?? 'image/png';
     if (a.dataUrl?.startsWith('data:')) {
-      const written = writeAssetFile(a.id, a.dataUrl);
-      relPath = path.join('assets', path.basename(written.relPath));
-      mime = written.mime;
+      if (!safeId(a.id)) {
+        // An unsafe id keeps its metadata row but never touches disk.
+        console.error(`[store] rejected unsafe asset id "${a.id}"`);
+      } else {
+        const written = writeAssetFile(a.id, a.dataUrl);
+        relPath = path.join('assets', path.basename(written.relPath));
+        mime = written.mime;
+      }
     }
     upAsset.run(
       a.id,

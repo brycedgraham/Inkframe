@@ -22,6 +22,7 @@ import {
   getState,
   importState,
   listProjects,
+  safeId,
   saveAssets,
   saveMessages,
   saveProject,
@@ -320,8 +321,12 @@ async function startServer() {
   });
 
   app.post('/api/assets', (req, res) => {
-    const body = req.body as { asset?: { dataUrl?: unknown } };
+    const body = req.body as { asset?: { id?: unknown; dataUrl?: unknown } };
     if (!body.asset) return void res.status(400).json({ error: 'asset required' });
+    if (typeof body.asset.id !== 'string' || !safeId(body.asset.id)) {
+      res.status(400).json({ error: 'asset.id must be a safe filename' });
+      return;
+    }
     if (typeof body.asset.dataUrl === 'string' && !/^data:image\//.test(body.asset.dataUrl)) {
       res.status(400).json({ error: 'asset.dataUrl must be an image data URL' });
       return;
@@ -345,6 +350,10 @@ async function startServer() {
   });
 
   app.get('/api/assets/:id/thumb', async (req, res) => {
+    if (!safeId(req.params.id)) {
+      res.status(400).json({ error: 'Unsafe asset id.' });
+      return;
+    }
     const asset = getAssetFile(req.params.id);
     if (!asset) {
       res.status(404).json({ error: 'Asset not found.' });
