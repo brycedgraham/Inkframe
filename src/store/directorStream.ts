@@ -1,4 +1,5 @@
 import type { DirectorTurnEvent } from '../shared/types.ts';
+import { authHeaders } from './apiAuth.ts';
 
 /**
  * POST one Art Director turn and pump its SSE frames until the stream ends.
@@ -13,7 +14,7 @@ export async function streamDirectorTurn(
 ): Promise<{ done: boolean; errored: boolean }> {
   const res = await fetch('/api/director/chat', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
     body: JSON.stringify(body),
     signal,
   });

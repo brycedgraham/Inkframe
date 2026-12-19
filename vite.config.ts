@@ -34,8 +34,12 @@ export default defineConfig((): UserConfig => {
       },
     },
     server: {
-      // Reachable from Tailscale (100.x.y.z) and other tailnet hosts, not just localhost.
-      allowedHosts: true,
+      // With INKFRAME_TOKEN set the studio is a shared LAN service: only localhost plus any
+      // comma-separated INKFRAME_ALLOWED_HOSTS entries may serve the app shell. Without the
+      // token this stays wide open for tailnet dev (100.x.y.z and other tailnet hosts).
+      allowedHosts: process.env.INKFRAME_TOKEN
+        ? ['localhost', ...(process.env.INKFRAME_ALLOWED_HOSTS?.split(',').map((s) => s.trim()).filter(Boolean) ?? [])]
+        : true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

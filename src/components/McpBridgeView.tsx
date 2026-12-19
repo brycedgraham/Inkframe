@@ -8,6 +8,7 @@ import {
   Search,
   Terminal,
 } from 'lucide-react';
+import { authHeaders } from '../store/apiAuth.ts';
 import { useSharedStudio, useWorkflowStudio } from '../store/StudioContext.tsx';
 
 interface PythonBridgeFile {
@@ -165,10 +166,10 @@ export function McpBridgeView() {
       const parsedArgs = JSON.parse(argsJson || '{}') as Record<string, unknown>;
       const res = await fetch('/api/mcp', {
         method: 'POST',
-        headers: {
+        headers: authHeaders({
           'Content-Type': 'application/json',
           'X-Inkframe-Source': 'explorer',
-        },
+        }),
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: Date.now(),

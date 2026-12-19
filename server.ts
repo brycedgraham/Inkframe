@@ -11,6 +11,7 @@ import {
   interruptDirectorTurns,
   runDirectorTurn,
 } from './src/server/directorAgent.ts';
+import { authorizeRequest } from './src/server/auth.ts';
 import { handleMcpJsonRpc, getMcpLogs, MCP_TOOLS } from './src/server/mcpServer.ts';
 import { getPythonBridgeFiles } from './src/server/pythonBridgeBundle.ts';
 import { queueManager } from './src/server/queueManager.ts';
@@ -67,6 +68,22 @@ async function startServer() {
 
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+
+  // LAN bearer gate: the studio binds 0.0.0.0, so when INKFRAME_TOKEN is set every
+  // mutating /api call (queue, persistence, import, MCP RPC, director turns) must
+  // present `Authorization: Bearer <token>`. Reads stay open; unset token = local dev.
+  const inkframeToken = process.env.INKFRAME_TOKEN?.trim() || null;
+  app.get('/api/auth/status', (_req, res) => {
+    res.json({ required: Boolean(inkframeToken) });
+  });
+  app.use('/api', (req, res, next) => {
+    const decision = authorizeRequest(
+      { method: req.method, headers: req.headers as Record<string, string | undefined> },
+      inkframeToken,
+    );
+    if (!decision.ok) return void res.status(decision.status).json({ error: decision.error });
+    next();
+  });
 
   // 1. Provider & System Status
   app.get('/api/status', async (_req, res) => {

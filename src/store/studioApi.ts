@@ -6,6 +6,7 @@ import type {
   StudioProject,
   WorkflowPreset,
 } from '../shared/types.ts';
+import { authHeaders } from './apiAuth.ts';
 
 export interface ServerState {
   empty: boolean;
@@ -27,7 +28,7 @@ export const fetchState = (): Promise<ServerState> => fetch('/api/state').then(j
 export const putProject = (project: StudioProject) =>
   fetch('/api/project', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ project }),
   }).then(json);
 
@@ -45,7 +46,7 @@ export const fetchProjectById = (id: string): Promise<{ project: StudioProject }
   fetch(`/api/projects/${encodeURIComponent(id)}`).then(json);
 
 export const deleteProjectRemote = (id: string) =>
-  fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(json);
+  fetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() }).then(json);
 
 export const putWorkflows = (
   workflows: WorkflowPreset[],
@@ -54,19 +55,19 @@ export const putWorkflows = (
 ) =>
   fetch('/api/workflows', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ workflows, activeWorkflowId, activeSubflowId }),
   }).then(json);
 
 export const postAsset = (asset: GeneratedAsset) =>
   fetch('/api/assets', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ asset }),
   }).then(json);
 
 export const deleteAssetRemote = (id: string) =>
-  fetch(`/api/assets/${id}`, { method: 'DELETE' }).then(json);
+  fetch(`/api/assets/${id}`, { method: 'DELETE', headers: authHeaders() }).then(json);
 
 export const getMessages = (projectId: string): Promise<{ messages: DirectorMessage[] }> =>
   fetch(`/api/messages/${encodeURIComponent(projectId)}?limit=200`).then(json);
@@ -74,21 +75,21 @@ export const getMessages = (projectId: string): Promise<{ messages: DirectorMess
 export const putMessages = (projectId: string, messages: DirectorMessage[]) =>
   fetch('/api/messages', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ projectId, messages }),
   }).then(json);
 
 export const putSettings = (settings: Record<string, string>) =>
   fetch('/api/settings', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(settings),
   }).then(json);
 
 export const importState = (state: unknown) =>
   fetch('/api/import', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(state),
   }).then(json);
 

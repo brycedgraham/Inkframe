@@ -1,10 +1,11 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { CanvasWorkspace as CanvasWorkspaceBase } from './components/CanvasWorkspace.tsx';
 import { McpBridgeView as McpBridgeViewBase } from './components/McpBridgeView.tsx';
 import { QueueAssetsDashboard as QueueAssetsDashboardBase } from './components/QueueAssetsDashboard.tsx';
 import { SimpleChat as SimpleChatBase } from './components/SimpleChat.tsx';
 import { StudioWorkspace } from './components/StudioWorkspace.tsx';
 import { TopBar as TopBarBase } from './components/TopBar.tsx';
+import { getApiToken, setApiToken } from './store/apiAuth.ts';
 import { StudioProvider, useStudio } from './store/StudioContext.tsx';
 
 // The shell reads the merged facade and re-renders on any domain change; memo
@@ -52,10 +53,76 @@ function InkframeShell() {
   );
 }
 
+// When the server runs with INKFRAME_TOKEN, mutating calls need a bearer token.
+// Probe once at boot; if required and none is stored yet, ask for it (or accept a
+// ?token=... URL, which is captured and stripped before anything else loads).
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const [phase, setPhase] = useState<'probing' | 'locked' | 'ready'>('probing');
+  const [entry, setEntry] = useState('');
+
+  useEffect(() => {
+    void (async () => {
+      const url = new URL(window.location.href);
+      const passed = url.searchParams.get('token');
+      if (passed) {
+        setApiToken(passed);
+        url.searchParams.delete('token');
+        window.history.replaceState(null, '', url.pathname + url.hash);
+      }
+      try {
+        const res = await fetch('/api/auth/status');
+        const status = (await res.json()) as { required: boolean };
+        setPhase(status.required && !getApiToken() ? 'locked' : 'ready');
+      } catch {
+        setPhase('ready');
+      }
+    })();
+  }, []);
+
+  if (phase === 'probing') return null;
+  if (phase === 'ready') return <>{children}</>;
+  return (
+    <div className="h-screen w-screen overflow-hidden flex items-center justify-center bg-[#0E0F12] text-[#F3F4F6]">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const token = entry.trim();
+          if (!token) return;
+          setApiToken(token);
+          setPhase('ready');
+        }}
+        className="w-[min(92vw,380px)] p-6 bg-[#1D2028] border border-[#262A33] rounded-lg shadow-xl"
+      >
+        <h1 className="text-base font-semibold mb-1">Inkframe is access-controlled</h1>
+        <p className="text-xs text-[#949BA8] mb-4 leading-relaxed">
+          This studio runs with a bearer token for LAN use. Paste the INKFRAME_TOKEN value to
+          unlock writing, queuing, and MCP calls (read-only browsing works without it).
+        </p>
+        <label className="block text-xs text-[#949BA8] mb-1">Bearer token</label>
+        <input
+          type="password"
+          value={entry}
+          onChange={(e) => setEntry(e.target.value)}
+          autoFocus
+          className="w-full px-3 py-2 text-sm bg-[#0E0F12] border border-[#262A33] rounded-md text-[#F3F4F6] focus:outline-none focus:border-[#E5A93B]"
+        />
+        <button
+          type="submit"
+          className="mt-4 w-full px-3 py-2 text-sm font-medium bg-[#E5A93B] text-[#0E0F12] rounded-md hover:bg-[#F0B84D]"
+        >
+          Unlock studio
+        </button>
+      </form>
+    </div>
+  );
+}
+
 export default function App() {
   return (
-    <StudioProvider>
-      <InkframeShell />
-    </StudioProvider>
+    <AuthGate>
+      <StudioProvider>
+        <InkframeShell />
+      </StudioProvider>
+    </AuthGate>
   );
 }

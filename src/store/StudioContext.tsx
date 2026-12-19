@@ -67,6 +67,7 @@ import {
   putWorkflows,
   type ProjectSummary,
 } from './studioApi.ts';
+import { authHeaders } from './apiAuth.ts';
 import { loadPersistedState } from './studioDb.ts';
 import { streamDirectorTurn } from './directorStream.ts';
 
@@ -1433,7 +1434,7 @@ const messagesLoadedForRef = useRef<string | null>(null);
     ) => {
       const res = await fetch('/api/queue/enqueue', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           params,
           provider: options?.provider ?? preferredImageProvider,
@@ -1465,7 +1466,10 @@ const messagesLoadedForRef = useRef<string | null>(null);
 
   const cancelJob = useCallback(
     async (jobId: string) => {
-      const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+      const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/cancel`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         setJobs((prev) => prev.map((j) => (j.id === jobId ? data.job : j)));
@@ -1476,11 +1480,11 @@ const messagesLoadedForRef = useRef<string | null>(null);
   );
 
   const interruptDirector = useCallback(async () => {
-    await fetch('/api/director/interrupt', { method: 'POST' });
+    await fetch('/api/director/interrupt', { method: 'POST', headers: authHeaders() });
   }, []);
 
   const cancelAllJobs = useCallback(async () => {
-    const res = await fetch('/api/queue/cancel-all', { method: 'POST' });
+    const res = await fetch('/api/queue/cancel-all', { method: 'POST', headers: authHeaders() });
     if (!res.ok) return;
     const data = await res.json();
     const cancelled: GenerationJob[] = data.jobs ?? [];
@@ -1494,7 +1498,10 @@ const messagesLoadedForRef = useRef<string | null>(null);
 
   const retryJob = useCallback(
     async (jobId: string) => {
-      const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
+      const res = await fetch(`/api/queue/${encodeURIComponent(jobId)}/retry`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
       if (res.ok) {
         const data = await res.json();
         setJobs((prev) => [data.job, ...prev]);
