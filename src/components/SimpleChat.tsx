@@ -32,6 +32,7 @@ Tags go directly inside the \`prompt\` string; text after a tag applies to that 
 - \`<segment:target,creativity,threshold> prompt\` — auto-mask inpaint pass (CLIPSeg text target like \`face\`, or \`yolo-model.pt\`). Creativity 0.2–0.4 for subtle refinement, 0.8–1.0 for full replacement. To inpaint an existing image, pass \`initimage\` with \`initimagecreativity\` 0.3–0.4 and include the segment tag.`;
 
 const storageKey = (projectId: string) => `inkframe-simple-messages-${projectId}`;
+const LEGACY_STORAGE_KEY = 'inkframe-simple-messages';
 const MAX_PERSISTED = 60;
 
 const STARTERS = [
@@ -91,6 +92,7 @@ export function SimpleChat() {
     showToast,
     applyExternalMutations,
     interruptDirector,
+    hydrated,
   } = useStudio();
   const [messages, setMessages] = useState<DirectorMessage[]>(() => loadMessages(storageKey(project.id)));
   const [input, setInput] = useState('');
@@ -102,6 +104,18 @@ export function SimpleChat() {
   const [pendingAttachments, setPendingAttachments] = useState<GeneratedAsset[]>([]);
   const attachInputRef = useRef<HTMLInputElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
+
+  // One-time carry-over of the pre-per-project global thread into the
+  // current project's key; the legacy key is then retired.
+  useEffect(() => {
+    if (!hydrated) return;
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy === null) return;
+    const key = storageKey(project.id);
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, legacy);
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    setMessages(loadMessages(key));
+  }, [hydrated, project.id]);
 
   // Project switch while mounted: reload the new project's thread. The persist
   // effect below runs in the same commit with the old thread, then re-runs

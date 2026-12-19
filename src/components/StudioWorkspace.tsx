@@ -44,6 +44,7 @@ export function StudioWorkspace() {
     directorError,
     orphanTurn,
     rejoinDirectorTurn,
+    rejoining,
     directorDraftInput,
     setDirectorDraftInput,
     verboseDirector,
@@ -433,9 +434,10 @@ export function StudioWorkspace() {
             <button
               type="button"
               onClick={rejoinDirectorTurn}
-              className="px-2 py-1 text-[11px] font-medium text-[#F3F4F6] bg-[#262B36] hover:bg-[#303645] border border-[#262A33] rounded transition-colors whitespace-nowrap shrink-0"
+              disabled={rejoining}
+              className="px-2 py-1 text-[11px] font-medium text-[#F3F4F6] bg-[#262B36] hover:bg-[#303645] border border-[#262A33] rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
             >
-              Rejoin now
+              {rejoining ? 'Rejoining…' : 'Rejoin now'}
             </button>
           </div>
         )}

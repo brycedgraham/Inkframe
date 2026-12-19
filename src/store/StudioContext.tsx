@@ -12,6 +12,7 @@ import {
   resolveWorkflowConfig,
   type ResolvedWorkflowConfig,
 } from '../shared/workflows.ts';
+import { visibleForProject } from '../shared/visibility.ts';
 import type {
   DirectorMessage,
   DirectorTurnEvent,
@@ -134,7 +135,11 @@ interface StudioContextValue {
   sendDirectorMessage: (text: string, attachments?: GeneratedAsset[]) => Promise<void>;
   interruptDirector: () => Promise<void>;
   orphanTurn: { id: string; startedAt: string } | null;
+  /** False until the server state has been loaded; project.id is EMPTY_PROJECT before. */
+  hydrated: boolean;
   rejoinDirectorTurn: () => void;
+  /** True while an explicit "Rejoin now" poll is in flight. */
+  rejoining: boolean;
   iteratePanelInDirector: (pageId: string, panel: PanelData) => void;
   iterateAssetInDirector: (asset: GeneratedAsset) => void;
   updateProjectMeta: (patch: Partial<Pick<StudioProject, 'title' | 'subtitle' | 'systemPrompt' | 'defaultStylePrompt'>>) => void;
@@ -191,6 +196,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [directorError, setDirectorError] = useState<string | null>(null);
   const [orphanTurn, setOrphanTurn] = useState<{ id: string; startedAt: string } | null>(null);
   const orphanPollRef = useRef<number | null>(null);
+  const [rejoining, setRejoining] = useState(false);
   const [directorDraftInput, setDirectorDraftInput] = useState('');
   const [verboseDirector, setVerboseDirectorState] = useState(
     () => localStorage.getItem('inkframe-verbose-director') !== '0',
@@ -333,10 +339,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     if (!incoming.length) return;
     setAssets((prev) => {
       const existingIds = new Set(prev.map((a) => a.id));
-      const fresh = incoming.filter((a) => !existingIds.has(a.id));
+      const fresh = incoming
+        .filter((a) => !existingIds.has(a.id))
+        .map((a) => (a.projectId == null ? { ...a, projectId: project.id } : a));
       return fresh.length ? [...fresh, ...prev] : prev;
     });
-  }, []);
+  }, [project.id]);
 
   const refreshServerState = useCallback(async () => {
     try {
@@ -796,7 +804,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       applyExternalMutations(
         result.mutations ?? [],
         result.createdJobs ?? [],
-        result.createdAssets ?? [],
+        (result.createdAssets ?? []).map((a: GeneratedAsset) =>
+          a.projectId == null ? { ...a, projectId: project.id } : a,
+        ),
       );
       const assistantMsg: DirectorMessage = {
         id: `msg-${Date.now()}-ai`,
@@ -821,8 +831,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  /** Resolves true when the turn is still running on the server. */
   const pollOrphanTurn = useCallback(
-    async (id: string) => {
+    async (id: string): Promise<boolean> => {
       const res = await fetch('/api/director/active').then((r) => (r.ok ? r.json() : null));
       const record: DirectorTurnRecord | undefined = (res?.turns ?? []).find(
         (t: DirectorTurnRecord) => t.id === id,
@@ -831,13 +842,14 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         stopOrphanPoll();
         setOrphanTurn(null);
         setDirectorError('The dropped Art Director turn no longer exists on the server.');
-        return;
+        return false;
       }
-      if (!record.done) return;
+      if (!record.done) return true;
       stopOrphanPoll();
       setOrphanTurn(null);
       if (record.error) setDirectorError(record.error);
       else if (record.result) applyTurnResult(record.result);
+      return false;
     },
     [applyTurnResult, stopOrphanPoll],
   );
@@ -854,8 +866,19 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   );
 
   const rejoinDirectorTurn = useCallback(() => {
-    if (orphanTurn) void pollOrphanTurn(orphanTurn.id).catch(() => {});
-  }, [orphanTurn, pollOrphanTurn]);
+    if (!orphanTurn || rejoining) return;
+    setRejoining(true);
+    void pollOrphanTurn(orphanTurn.id)
+      .then((stillRunning) => {
+        if (stillRunning) {
+          showToast(
+            'Art Director is still working — reconnecting automatically when it finishes.',
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => setRejoining(false));
+  }, [orphanTurn, rejoining, pollOrphanTurn, showToast]);
 
   // Reattach to a director turn still running on the server (e.g. after reload).
   useEffect(() => {
@@ -1296,6 +1319,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           favorite: false,
           tags: ['imported'],
           createdAt: new Date().toISOString(),
+          projectId: project.id,
         };
         try {
           await postAsset(asset);
@@ -1311,7 +1335,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       }
       return made;
     },
-    [showToast],
+    [showToast, project.id],
   );
 
   const uploadLocalAsset = useCallback(
@@ -1346,7 +1370,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         setActivePageId(parsed.project.pages[0].id);
         void putSettings({ lastProjectId: parsed.project.id });
         if (Array.isArray(parsed.assets)) {
-          setAssets(parsed.assets);
+          const pid = parsed.project.id;
+          setAssets(parsed.assets.map((a) => (a.projectId == null ? { ...a, projectId: pid } : a)));
         }
         showToast(`Loaded "${parsed.project.title}".`);
       } catch (err) {
@@ -1411,9 +1436,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const resetDemoProject = useCallback(async () => {
     setProject(STARTER_PROJECT);
     setActivePageId(STARTER_PROJECT.pages[0].id);
-    setAssets(STARTER_ASSETS);
-    // Replace only the starter project's own rows; other projects' threads
+    // Replace only the starter project's own rows; other projects' assets
     // live in the same table and must survive the reset.
+    setAssets((prev) => {
+      const starterIds = new Set(STARTER_ASSETS.map((a) => a.id));
+      return [
+        ...prev.filter((a) => a.projectId !== STARTER_PROJECT.id && !starterIds.has(a.id)),
+        ...STARTER_ASSETS.map((a) => ({ ...a, projectId: STARTER_PROJECT.id })),
+      ];
+    });
     setMessages((prev) => {
       const starterIds = new Set(STARTER_MESSAGES.map((m) => m.id));
       return [
@@ -1428,18 +1459,19 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const startBlankProject = useCallback(async () => {
     setProject(EMPTY_PROJECT);
     setActivePageId('');
-    setAssets([]);
     // Drop only the blank project's own rows so its thread starts empty
-    // without deleting other projects' messages.
+    // without deleting other projects' messages or assets.
+    setAssets((prev) => prev.filter((a) => a.projectId !== EMPTY_PROJECT.id));
     setMessages((prev) => prev.filter((m) => m.projectId !== EMPTY_PROJECT.id));
     void putSettings({ lastProjectId: EMPTY_PROJECT.id });
     showToast('Started a blank project.');
   }, [showToast]);
 
   const visibleMessages = useMemo(
-    () => messages.filter((m) => m.projectId == null || m.projectId === project.id),
+    () => visibleForProject(messages, project.id),
     [messages, project.id],
   );
+  const visibleAssets = useMemo(() => visibleForProject(assets, project.id), [assets, project.id]);
 
   const value: StudioContextValue = {
     activeTab,
@@ -1448,14 +1480,16 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     activePageId,
     activePage,
     setActivePageId,
-    assets,
+    assets: visibleAssets,
     assetsById,
     jobs,
     messages: visibleMessages,
     isDirectorThinking,
     directorError,
     orphanTurn,
+    hydrated,
     rejoinDirectorTurn,
+    rejoining,
     directorDraftInput,
     setDirectorDraftInput,
     verboseDirector,

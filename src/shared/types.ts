@@ -68,6 +68,7 @@ export interface GeneratedAsset {
   favorite: boolean;
   tags: string[];
   createdAt: string;
+  projectId?: string | null;
 }
 
 export interface ImageTransform {
