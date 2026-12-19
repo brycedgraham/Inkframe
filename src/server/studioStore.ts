@@ -79,6 +79,10 @@ if (!messageColumns.some((c) => c.name === 'attachment_asset_ids')) {
 if (!messageColumns.some((c) => c.name === 'project_id')) {
   db.exec('ALTER TABLE messages ADD COLUMN project_id TEXT');
 }
+const assetColumns = db.prepare('PRAGMA table_info(assets)').all() as { name: string }[];
+if (!assetColumns.some((c) => c.name === 'project_id')) {
+  db.exec('ALTER TABLE assets ADD COLUMN project_id TEXT');
+}
 
 function tx(fn: () => void): void {
   db.exec('BEGIN');
@@ -111,11 +115,12 @@ const upWorkflow = db.prepare(
     'description = excluded.description, base_config = excluded.base_config, subflows = excluded.subflows, sort = excluded.sort, mode = excluded.mode',
 );
 const upAsset = db.prepare(
-  'INSERT INTO assets (id, job_id, title, path, mime, prompt, params, provider, favorite, tags, created_at) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+  'INSERT INTO assets (id, job_id, title, path, mime, prompt, params, provider, favorite, tags, created_at, project_id) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
     'ON CONFLICT(id) DO UPDATE SET job_id = excluded.job_id, title = excluded.title, path = excluded.path, ' +
     'mime = excluded.mime, prompt = excluded.prompt, params = excluded.params, provider = excluded.provider, ' +
-    'favorite = excluded.favorite, tags = excluded.tags, created_at = excluded.created_at',
+    'favorite = excluded.favorite, tags = excluded.tags, created_at = excluded.created_at, ' +
+    'project_id = excluded.project_id',
 );
 const delAsset = db.prepare('DELETE FROM assets WHERE id = ?');
 const delMessages = db.prepare('DELETE FROM messages');
@@ -199,6 +204,7 @@ export function getState(): ServerState {
     favorite: Boolean(r.favorite),
     tags: JSON.parse(r.tags as string) as string[],
     createdAt: r.created_at as string,
+    projectId: (r.project_id as string) ?? null,
   })) as GeneratedAsset[];
 
   const messages = (qMessages.all() as Record<string, unknown>[]).map((r) => ({
@@ -252,6 +258,9 @@ const qProjectSummaries = db.prepare(
 );
 const qProjectDataById = db.prepare('SELECT data FROM projects WHERE id = ?');
 const delProjectRow = db.prepare('DELETE FROM projects WHERE id = ?');
+const delMessagesByProject = db.prepare('DELETE FROM messages WHERE project_id = ?');
+const delAssetsByProject = db.prepare('DELETE FROM assets WHERE project_id = ?');
+const qAssetPathsByProject = db.prepare('SELECT path FROM assets WHERE project_id = ?');
 
 export function listProjects(): ProjectSummary[] {
   return (qProjectSummaries.all() as { id: string; title: string; data: string; updated_at: string }[])
@@ -291,7 +300,15 @@ export function findPageById(pageId: string): { project: StudioProject; page: Pa
 }
 
 export function deleteProject(id: string): void {
-  delProjectRow.run(id);
+  tx(() => {
+    delProjectRow.run(id);
+    delMessagesByProject.run(id);
+    for (const row of qAssetPathsByProject.all(id) as { path: string }[]) {
+      const abs = path.join(DATA_DIR, row.path);
+      if (fs.existsSync(abs)) fs.unlinkSync(abs);
+    }
+    delAssetsByProject.run(id);
+  });
 }
 
 function writeWorkflows(
@@ -349,6 +366,7 @@ export function saveAssets(assets: GeneratedAsset[]): void {
       a.favorite ? 1 : 0,
       JSON.stringify(a.tags),
       a.createdAt,
+      a.projectId ?? null,
     );
   }
 }
