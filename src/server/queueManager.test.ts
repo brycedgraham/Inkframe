@@ -60,3 +60,63 @@ await test('retry carries the requester title onto the retried asset', async () 
   assert.equal(retried.job.status, 'completed');
   assert.equal(retried.asset?.title, 'Clocktower', 'retry must not fall back to a prompt-derived name');
 });
+
+const fullParams = (prompt: string): GenerationParams => ({
+  prompt,
+  negativePrompt: '',
+  model: 'storyboard-draft',
+  loras: [],
+  cfgScale: 1,
+  steps: 1,
+  sampler: 'draft',
+  scheduler: 'none',
+  seed: 3,
+});
+
+await test('job state transitions persist to disk as they happen', async () => {
+  const { job, completion } = queueManager.enqueue(
+    { prompt: 'rain on the cobblestones', provider: 'storyboard_draft', seed: 5 },
+    { triggeredBy: 'manual' },
+  );
+  assert.ok(
+    store.listJobs().some((row) => row.id === job.id),
+    'the queued row must exist before generation finishes',
+  );
+
+  const { job: done } = await completion;
+  const persisted = store.listJobs().find((row) => row.id === job.id);
+  assert.equal(persisted?.status, 'completed');
+  assert.equal(persisted?.assetId, done.assetId, 'the completed row must point at its asset');
+});
+
+await test('recoverFromDisk fails interrupted rows and keeps finished history', () => {
+  const now = new Date().toISOString();
+  for (const [id, status] of [
+    ['job-crash-running', 'running'],
+    ['job-crash-queued', 'queued'],
+    ['job-crash-done', 'completed'],
+  ] as const) {
+    store.saveJob({
+      id,
+      status,
+      provider: 'storyboard_draft',
+      params: fullParams(`crash probe ${id}`),
+      createdAt: now,
+      triggeredBy: 'manual',
+    });
+  }
+
+  queueManager.recoverFromDisk();
+
+  const live = queueManager.listJobs();
+  const crashed = live.find((j) => j.id === 'job-crash-running');
+  assert.equal(crashed?.status, 'failed', 'a dead running job must not look alive after restart');
+  assert.match(crashed?.error ?? '', /restart/);
+  assert.equal(live.find((j) => j.id === 'job-crash-queued')?.status, 'failed');
+  assert.equal(live.find((j) => j.id === 'job-crash-done')?.status, 'completed', 'history stays intact');
+
+  const disk = store.listJobs();
+  for (const id of ['job-crash-running', 'job-crash-queued']) {
+    assert.equal(disk.find((j) => j.id === id)?.status, 'failed', `"${id}" must be terminal on disk too`);
+  }
+});

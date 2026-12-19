@@ -4,6 +4,7 @@ import path from 'node:path';
 import type {
   DirectorMessage,
   GeneratedAsset,
+  GenerationJob,
   LlmProviderId,
   ImageProviderId,
   PageData,
@@ -65,6 +66,12 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
 `);
 
 const workflowColumns = db.prepare('PRAGMA table_info(workflows)').all() as { name: string }[];
@@ -102,6 +109,12 @@ const qMessages = db.prepare('SELECT * FROM messages ORDER BY timestamp ASC');
 const qSettings = db.prepare('SELECT key, value FROM settings');
 const qSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
 const qAssetPath = db.prepare('SELECT path, mime FROM assets WHERE id = ?');
+const qJobs = db.prepare('SELECT data FROM jobs ORDER BY created_at DESC');
+const upJob = db.prepare(
+  'INSERT INTO jobs (id, status, created_at, data) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET status = excluded.status, created_at = excluded.created_at, data = excluded.data',
+);
+const pruneJobs = db.prepare('DELETE FROM jobs WHERE id NOT IN (SELECT id FROM jobs ORDER BY created_at DESC LIMIT 80)');
 
 const upProject = db.prepare(
   'INSERT INTO projects (id, title, data, updated_at) VALUES (?, ?, ?, ?) ' +
@@ -160,6 +173,17 @@ function writeAssetFile(id: string, dataUrl: string): { relPath: string; mime: s
   const relPath = path.join(ASSETS_DIR, `${id}.${ext}`);
   fs.writeFileSync(relPath, buf);
   return { relPath, mime };
+}
+
+/** Upsert one queue job (metadata only); keeps the table capped like the live list. */
+export function saveJob(job: GenerationJob): void {
+  upJob.run(job.id, job.status, job.createdAt, JSON.stringify(job));
+  pruneJobs.run();
+}
+
+/** Newest-first job history, as persisted by saveJob. */
+export function listJobs(): GenerationJob[] {
+  return (qJobs.all() as { data: string }[]).map((row) => JSON.parse(row.data) as GenerationJob);
 }
 
 export function getAssetFile(id: string): { absPath: string; mime: string } | null {

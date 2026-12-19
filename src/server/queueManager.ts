@@ -6,7 +6,7 @@ import type {
   ImageProviderId,
 } from '../shared/types.ts';
 import { resolveImageProvider, runImageGeneration } from './imageProviders.ts';
-import { getAssetFile, saveAssets } from './studioStore.ts';
+import { getAssetFile, listJobs as readStoredJobs, saveAssets, saveJob } from './studioStore.ts';
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -155,6 +155,7 @@ export class QueueManager {
     if (this.jobs.length > 80) {
       this.jobs = this.jobs.slice(0, 80);
     }
+    saveJob(job);
 
     const completion = new Promise<{ job: GenerationJob; asset?: GeneratedAsset }>((resolve) => {
       this.waiters.set(job.id, resolve);
@@ -175,6 +176,7 @@ export class QueueManager {
     this.runningControllers.get(job.id)?.abort();
     job.status = 'cancelled';
     job.completedAt = new Date().toISOString();
+    saveJob(job);
     const waiter = this.waiters.get(job.id);
     if (waiter) {
       this.waiters.delete(job.id);
@@ -205,6 +207,29 @@ export class QueueManager {
     });
   }
 
+  /**
+   * Reload job history after a restart. Generations die with the process, so
+   * queued/running rows from the previous run become failed-with-reason; the
+   * dashboard then shows honest terminal state instead of phantom activity.
+   */
+  public recoverFromDisk(): void {
+    const rows = readStoredJobs();
+    let interrupted = 0;
+    for (const job of rows) {
+      if (job.status === 'queued' || job.status === 'running') {
+        job.status = 'failed';
+        job.error = 'Interrupted by server restart.';
+        job.completedAt = new Date().toISOString();
+        saveJob(job);
+        interrupted++;
+      }
+    }
+    this.jobs = rows.slice(0, 80);
+    if (interrupted > 0) {
+      console.log(`[queue] marked ${interrupted} interrupted job(s) as failed`);
+    }
+  }
+
   private async processNext(): Promise<void> {
     if (this.running) return;
     // Process oldest queued job first (FIFO)
@@ -217,6 +242,7 @@ export class QueueManager {
     this.runningControllers.set(next.id, controller);
     next.status = 'running';
     next.startedAt = new Date().toISOString();
+    saveJob(next);
 
     let createdAsset: GeneratedAsset | undefined;
     try {
@@ -265,6 +291,7 @@ export class QueueManager {
         next.status = 'completed';
         next.completedAt = new Date().toISOString();
         next.durationMs = Date.now() - startMs;
+        saveJob(next);
       }
     } catch (err) {
       if ((next.status as string) !== 'cancelled') {
@@ -272,6 +299,7 @@ export class QueueManager {
         next.error = err instanceof Error ? err.message : 'Image generation failed.';
         next.completedAt = new Date().toISOString();
         next.durationMs = Date.now() - startMs;
+        saveJob(next);
       }
     } finally {
       this.runningControllers.delete(next.id);

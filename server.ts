@@ -62,6 +62,8 @@ function sendImage(
 }
 
 async function startServer() {
+  queueManager.recoverFromDisk();
+
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
