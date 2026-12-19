@@ -8,9 +8,11 @@ interface StudioImageProps {
   style?: React.CSSProperties;
   fallbackTitle?: string;
   onRetry?: () => void;
+  /** Render immediately instead of deferring until near-viewport (active artboards). */
+  eager?: boolean;
 }
 
-export function StudioImage({ src, alt, className = '', style, fallbackTitle, onRetry }: StudioImageProps) {
+export function StudioImage({ src, alt, className = '', style, fallbackTitle, onRetry, eager = false }: StudioImageProps) {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
@@ -32,6 +34,8 @@ export function StudioImage({ src, alt, className = '', style, fallbackTitle, on
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
       onError={() => {
         setFailed(true);
         onRetry?.();

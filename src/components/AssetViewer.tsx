@@ -142,6 +142,7 @@ export function AssetViewer({ assets, index, onClose, onIndexChange }: AssetView
         ref={imgRef}
         src={assetSrc(asset)}
         alt={asset.title}
+        decoding="async"
         draggable={false}
         onDoubleClick={onDoubleClick}
         onPointerDown={onPointerDown}

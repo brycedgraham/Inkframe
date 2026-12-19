@@ -199,6 +199,7 @@ export function PageArtboard({
                 <StudioImage
                   src={assetSrc(asset)}
                   alt={asset.title}
+                  eager
                   className="w-full h-full object-cover pointer-events-none"
                   style={{
                     transform: `translate(${panel.imageTransform.offsetX}%, ${panel.imageTransform.offsetY}%) scale(${panel.imageTransform.scale})`,

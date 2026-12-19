@@ -41,6 +41,7 @@ import type {
   WorkspaceSnapshot,
 } from '../shared/types.ts';
 import {
+  assetFileUrl,
   deleteAssetRemote,
   deleteProjectRemote,
   fetchProjectById,
@@ -1336,9 +1337,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           showToast(`Upload failed for "${file.name}".`);
           continue;
         }
-        // Register in syncedAssetsRef so the row-by-row asset effect does not re-POST.
-        setAssets((prev) => [asset, ...prev]);
-        syncedAssetsRef.current.set(asset.id, asset);
+        // POST succeeded: the bytes live on the server now. Drop base64 from state
+        // and register in syncedAssetsRef so the row-by-row effect does not re-POST.
+        const { dataUrl: _uploadedBytes, ...storedAsset } = asset;
+        setAssets((prev) => [storedAsset, ...prev]);
+        syncedAssetsRef.current.set(storedAsset.id, storedAsset);
         showToast(`Imported "${title}".`);
         made.push(asset);
       }
@@ -1354,8 +1357,33 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [persistUploads],
   );
 
-  const exportProjectJson = useCallback(() => {
-    const payload = JSON.stringify({ project, assets, exportedAt: new Date().toISOString() }, null, 2);
+  const exportProjectJson = useCallback(async () => {
+    // State holds metadata only; rehydrate bytes from the file routes so exported
+    // bundles stay portable across machines. Failures export metadata-only.
+    let bundleAssets = assets;
+    try {
+      bundleAssets = await Promise.all(
+        assets.map(async (a) => {
+          if (a.dataUrl) return a;
+          const res = await fetch(assetFileUrl(a.id));
+          if (!res.ok) return a;
+          const blob = await res.blob();
+          const { promise, resolve, reject } = Promise.withResolvers<string>();
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+          return { ...a, dataUrl: await promise };
+        }),
+      );
+    } catch {
+      // Server hiccup: keep the metadata-only bundle.
+    }
+    const payload = JSON.stringify(
+      { project, assets: bundleAssets, exportedAt: new Date().toISOString() },
+      null,
+      2,
+    );
     const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1369,7 +1397,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, [project, assets, showToast]);
 
   const importProjectJson = useCallback(
-    (jsonText: string) => {
+    async (jsonText: string) => {
       try {
         const parsed = JSON.parse(jsonText) as { project?: StudioProject; assets?: GeneratedAsset[] };
         if (!parsed.project?.pages?.length) {
@@ -1380,7 +1408,19 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         void putSettings({ lastProjectId: parsed.project.id });
         if (Array.isArray(parsed.assets)) {
           const pid = parsed.project.id;
-          setAssets(parsed.assets.map((a) => (a.projectId == null ? { ...a, projectId: pid } : a)));
+          const stamped = parsed.assets.map((a) => (a.projectId == null ? { ...a, projectId: pid } : a));
+          try {
+            await Promise.all(stamped.map((a) => postAsset(a)));
+            // Persisted: drop base64 from state and seed the sync ledger so the
+            // row-diff effect neither re-POSTs nor holds full-res bytes in memory.
+            const stored = stamped.map(({ dataUrl: _importedBytes, ...rest }) => rest);
+            for (const a of stored) syncedAssetsRef.current.set(a.id, a);
+            setAssets(stored);
+          } catch {
+            // Server unreachable or rejected a row: keep base64 so images still
+            // render from state; the row-diff effect re-POSTs once it recovers.
+            setAssets(stamped);
+          }
         }
         showToast(`Loaded "${parsed.project.title}".`);
       } catch (err) {

@@ -92,5 +92,11 @@ export const importState = (state: unknown) =>
 
 export const assetFileUrl = (id: string) => `/api/assets/${id}/file`;
 export const assetThumbUrl = (id: string) => `/api/assets/${id}/thumb`;
-export const assetSrc = (a: GeneratedAsset) => a.dataUrl ?? assetFileUrl(a.id);
-export const assetThumbSrc = (a: GeneratedAsset) => a.dataUrl ?? assetThumbUrl(a.id);
+// A dataUrl that is not base64 is a static-bundle pointer (starter assets), the
+// only kind without a server-side copy. Everything else in state is persisted by
+// insertion time, so render from the ETag-cached file/thumb routes instead of
+// decoding full-res base64 into thumbnail-sized tiles.
+export const assetSrc = (a: GeneratedAsset) =>
+  a.dataUrl && !a.dataUrl.startsWith('data:') ? a.dataUrl : assetFileUrl(a.id);
+export const assetThumbSrc = (a: GeneratedAsset) =>
+  a.dataUrl && !a.dataUrl.startsWith('data:') ? a.dataUrl : assetThumbUrl(a.id);
